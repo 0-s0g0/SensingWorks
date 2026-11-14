@@ -23,7 +23,14 @@ import {
   validPaymentDate,
   type PaymentStatement,
 } from '@/lib/payment';
-import { pointYen, statementLines, termsStartDate, type StatementLine } from '@/lib/rewards';
+import {
+  linePoints,
+  otherLine,
+  pointYen,
+  statementLines,
+  termsStartDate,
+  type StatementLine,
+} from '@/lib/rewards';
 import { suggestedFixedFee } from '@/lib/settlement';
 import { format, jstDate } from '@/lib/time';
 import { Button } from './ui/button';
@@ -717,7 +724,7 @@ function LinesTable({ lines }: { lines: StatementLine[] }) {
               <td>{l.points} pt</td>
               <td>{l.countedMonth}</td>
               <td className="prewrap">
-                {l.kind === 'correction'
+                {l.kind === 'correction' || l.kind === 'other'
                   ? l.reason
                   : `${l.terms?.criteria ?? ''}（期限 ${l.terms?.deadline ?? ''}）`}
               </td>
@@ -756,10 +763,22 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
       },
   );
   const [reason, setReason] = useState('');
+  // 「その他」（任意）：確定ポイントとは別に、明細を発行するときに加えるポイントです。
+  const savedOther = saved?.lines?.find((l) => l.kind === 'other');
+  const [otherPoints, setOtherPoints] = useState(savedOther ? String(savedOther.points) : '');
+  const [otherNote, setOtherNote] = useState(savedOther?.reason ?? '');
   const [outputDate, setOutputDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [message, setMessage] = useState('');
   const [working, setWorking] = useState(false);
-  const preview = { ...item, method: 'terms' as const, lines: live, changeReason: reason };
+  let other: StatementLine | null = null;
+  let otherError = '';
+  try {
+    other = otherLine(id, month, otherPoints === '' ? 0 : Number(otherPoints), otherNote);
+  } catch (e) {
+    otherError = (e as Error).message;
+  }
+  const lines = [...live, ...(other ? [other] : [])];
+  const preview = { ...item, method: 'terms' as const, lines, changeReason: reason };
   let result: ReturnType<typeof calculateTermsPayment> | undefined;
   let error = '';
   try {
@@ -767,7 +786,12 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
   } catch (e) {
     error = (e as Error).message;
   }
-  const stale = !!saved && !sameLines(saved.lines ?? [], live);
+  const stale =
+    !!saved &&
+    !sameLines(
+      (saved.lines ?? []).filter((l) => l.kind !== 'other'),
+      live,
+    );
   const word = async (statement: PaymentStatement) => {
     const blob = await (
       await import('@/lib/payment-docx')
@@ -797,6 +821,8 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
             pointRate: pointYen,
             variableCap: noCap,
             fixedFee: item.fixedFee,
+            otherPoints: otherPoints === '' ? 0 : Number(otherPoints),
+            otherNote,
             changeReason: reason,
           },
         },
@@ -900,10 +926,36 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
           >
             月額AI利用料・承認済み交通費を反映
           </Button>
-          <h4>確定ポイントの内訳（現在）</h4>
+          <h4>このポイント：{linePoints(live)} pt（確定した報酬・訂正の合計）</h4>
           <LinesTable lines={live} />
+          <div className="form-grid">
+            <Field label="その他のポイント（任意）">
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                step={1}
+                value={otherPoints}
+                onChange={(e) => setOtherPoints(e.target.value)}
+              />
+            </Field>
+            <Field label="その他の内容（ポイントを入れたときは必須）">
+              <input
+                value={otherNote}
+                maxLength={2000}
+                onChange={(e) => setOtherNote(e.target.value)}
+              />
+            </Field>
+          </div>
+          <p className="help-text">
+            その他は、確定した報酬とは別に、この明細に加える任意のポイントです。発行後は内訳に「その他」として残り、変更するときは訂正（再発行）になります。
+          </p>
           {result && (
             <div aria-label="支払明細プレビュー">
+              <p>
+                ポイント合計：{result.points} pt（確定 {linePoints(live)} pt
+                {other ? ` ＋ その他 ${other.points} pt` : ''}）
+              </p>
               <p>
                 固定委託料 {yen(item.fixedFee ?? 0)} ＋ 変動委託料 {yen(result.variable)}（
                 {result.points} pt × {yen(pointYen)}）＋ AI利用料 {yen(item.aiFee)} ＋ 交通費{' '}
@@ -923,9 +975,13 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
               onChange={(e) => setReason(e.target.value)}
             />
           </Field>
-          <Notice text={error || message} />
+          <Notice text={error || otherError || message} />
           <div className="form-actions">
-            <Button type="submit" value="save" disabled={busy || working || !!error}>
+            <Button
+              type="submit"
+              value="save"
+              disabled={busy || working || !!error || !!otherError}
+            >
               {saved ? '訂正して再発行' : '明細を発行'}
             </Button>
           </div>

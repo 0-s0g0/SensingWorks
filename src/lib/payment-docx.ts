@@ -74,9 +74,11 @@ async function termsDocx(p: PaymentStatement, name: string, outputDate: string) 
   const lines = [
     ['工程・条件', '版', 'ポイント', '計上月'],
     ...p.lines.map((l) => [
-      l.kind === 'correction'
-        ? `訂正：${l.wbsCode} ${l.missionTitle}（${clip(l.reason ?? '')}）`
-        : `${l.wbsCode} ${l.missionTitle}／達成条件：${clip(l.terms?.criteria ?? '')}／期限 ${l.terms?.deadline ?? ''}`,
+      l.kind === 'other'
+        ? `その他：${clip(l.reason ?? '')}`
+        : l.kind === 'correction'
+          ? `訂正：${l.wbsCode} ${l.missionTitle}（${clip(l.reason ?? '')}）`
+          : `${l.wbsCode} ${l.missionTitle}／達成条件：${clip(l.terms?.criteria ?? '')}／期限 ${l.terms?.deadline ?? ''}`,
       l.termVersion ? String(l.termVersion) : '—',
       `${l.points.toLocaleString('ja-JP')} pt`,
       l.countedMonth,

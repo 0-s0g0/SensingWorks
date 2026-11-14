@@ -26,6 +26,7 @@ describe('報酬条件方式の明細（Word）', () => {
     const content = {
       duties: 'CSIの取得',
       deliverables: '手順書',
+      deliverableCount: 1,
       criteria: '3条件で取得できること',
       points: 120,
       deadline: '2026-10-25',

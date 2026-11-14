@@ -357,12 +357,13 @@ service cloud.firestore {
   function text5k(t) { return t is string && t.size() > 0 && t.size() <= 5000; }
   function termFields(t) {
    return t is map && text5k(t.duties) && text5k(t.deliverables) && text5k(t.criteria)
+    && t.deliverableCount is int && t.deliverableCount >= 0 && t.deliverableCount <= 1000
     && t.points is int && t.points >= 1 && t.points <= 1000000
     && t.deadline is string && t.deadline.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])');
   }
-  function termsValid(t) { return termFields(t) && t.keys().hasOnly(['duties','deliverables','criteria','points','deadline']); }
+  function termsValid(t) { return termFields(t) && t.keys().hasOnly(['duties','deliverables','deliverableCount','criteria','points','deadline']); }
   function contentValid(c) {
-   return c is map && c.keys().hasOnly(['duties','deliverables','criteria','points','deadline','version','presentedBy','presentedAt','reason'])
+   return c is map && c.keys().hasOnly(['duties','deliverables','deliverableCount','criteria','points','deadline','version','presentedBy','presentedAt','reason'])
     && termFields(c) && c.version is int && c.version >= 1 && c.presentedBy == request.auth.uid && nowIso(c.presentedAt)
     && c.reason is string && c.reason.size() <= 1000;
   }
@@ -401,7 +402,7 @@ service cloud.firestore {
    let d = request.resource.data; let o = resource.data;
    return owner() && termNotSelf() && o.state == 'DRAFT' && termDiff(['draft','version','proposed','state','history'])
     && d.state == 'PRESENTED' && d.version == 1 && d.draft == null && contentValid(d.proposed) && d.proposed.version == 1 && d.proposed.reason == ''
-    && d.proposed.duties == o.draft.duties && d.proposed.deliverables == o.draft.deliverables && d.proposed.criteria == o.draft.criteria
+    && d.proposed.duties == o.draft.duties && d.proposed.deliverables == o.draft.deliverables && d.proposed.deliverableCount == o.draft.deliverableCount && d.proposed.criteria == o.draft.criteria
     && d.proposed.points == o.draft.points && d.proposed.deadline == o.draft.deadline
     && d.userId in get(/databases/$(database)/documents/wbsItems/$(o.missionId)).data.assigneeIds && participantUser(d.userId)
     && (o.origin == 'new' || !exists(/databases/$(database)/documents/pointAwards/$(o.missionId + '_' + o.userId)))
@@ -468,12 +469,12 @@ service cloud.firestore {
    let d = request.resource.data;
    let t = getAfter(/databases/$(database)/documents/rewardTerms/$(d.termId)).data;
    return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'ADMIN'
-    && d.keys().hasOnly(['termId','missionId','userId','termVersion','attempt','workSummary','links','reportIds','note','submittedAt','status','decidedBy','decidedAt','decisionReason'])
+    && d.keys().hasOnly(['termId','missionId','userId','termVersion','attempt','workSummary','deliverableCount','links','reportIds','note','submittedAt','status','decidedBy','decidedAt','decisionReason'])
     && d.userId == request.auth.uid && d.status == 'SUBMITTED' && d.decidedBy == null && d.decidedAt == null && d.decisionReason == ''
     && d.attempt is int && id == d.termId + '_s' + string(d.attempt)
     && t.userId == request.auth.uid && t.missionId == d.missionId && t.attempts == d.attempt && t.state == 'SUBMITTED'
     && t.effective.version == d.termVersion
-    && text5k(d.workSummary) && d.note is string && d.note.size() <= 2000
+    && text5k(d.workSummary) && d.deliverableCount is int && d.deliverableCount >= 0 && d.deliverableCount <= 1000 && d.note is string && d.note.size() <= 2000
     && d.links is list && d.links.size() <= 10
     && linkAt(d.links,0)&&linkAt(d.links,1)&&linkAt(d.links,2)&&linkAt(d.links,3)&&linkAt(d.links,4)&&linkAt(d.links,5)&&linkAt(d.links,6)&&linkAt(d.links,7)&&linkAt(d.links,8)&&linkAt(d.links,9)
     && d.reportIds is list && d.reportIds.size() <= 12
@@ -511,8 +512,8 @@ service cloud.firestore {
     && id == d.termId && d.approvedBy == request.auth.uid && d.userId != request.auth.uid
     && t.state == 'CONFIRMED' && t.userId == d.userId && t.missionId == d.missionId && t.effective.version == d.termVersion
     && d.points == t.effective.points && validInt(d.points)
-    && d.terms.keys().hasOnly(['duties','deliverables','criteria','points','deadline'])
-    && d.terms.duties == t.effective.duties && d.terms.deliverables == t.effective.deliverables && d.terms.criteria == t.effective.criteria
+    && d.terms.keys().hasOnly(['duties','deliverables','deliverableCount','criteria','points','deadline'])
+    && d.terms.duties == t.effective.duties && d.terms.deliverables == t.effective.deliverables && d.terms.deliverableCount == t.effective.deliverableCount && d.terms.criteria == t.effective.criteria
     && d.terms.points == t.effective.points && d.terms.deadline == t.effective.deadline
     && d.missionTitle == t.missionTitle && d.wbsCode == t.wbsCode && d.origin == t.origin
     && sub.status == 'APPROVED' && d.submissionId == d.termId + '_s' + string(t.attempts)

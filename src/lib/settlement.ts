@@ -54,8 +54,12 @@ export function monthlySettlement(state: State, month: string) {
       const travel = approvedTravelTotal(claims, person.id, start, end);
       const draftCount = claims.filter((c) => c.status === 'DRAFT').length;
       const result = statement ? savedPaymentResult(statement, awards) : undefined;
+      // 発行済みの明細に加えた「その他」のポイントは、確定ポイントの再計算（ずれの判定）に含めます。
+      const savedOther = (statement?.lines ?? [])
+        .filter((l) => l.kind === 'other')
+        .reduce((n, l) => n + l.points, 0);
       const livePoints = termsMonth
-        ? linePoints(lines)
+        ? linePoints(lines) + savedOther
         : awards.reduce((sum, a) => sum + a.points, 0);
       const open = termsMonth ? openRewards(state, person.id) : [];
       const counts: Record<RewardStatus, number> = {

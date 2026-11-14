@@ -45,6 +45,7 @@ const body = <T extends { id: string }>(v: T) => {
 const content = {
   duties: 'ESP32でCSIを取得し、手順書を作る',
   deliverables: '手順書（PDF）と取得データのリンク',
+  deliverableCount: 2,
   criteria: '3条件でCSIを取得でき、再現手順が第三者に通じること',
   points: 120,
   deadline: '2026-12-20',
@@ -738,6 +739,16 @@ describe('明細のスナップショットと支払い状態', () => {
     expect(rev.after.changeReason).toBe('固定委託料の訂正');
     // 他のメンバーは明細を読めない。
     await assertFails(getDoc(doc(as('demo-aoki'), 'paymentStatements', sid)));
+  });
+
+  it('明細に「その他」のポイントを加えて発行でき、内訳に残る', async () => {
+    await toConfirmed();
+    await assertSucceeds(issue({ otherPoints: 40, otherNote: '追加の実験の対応' }));
+    const saved = (
+      await getDoc(doc(as('demo-owner'), 'paymentStatements', statement().id))
+    ).data()!;
+    expect(saved.calculation).toMatchObject({ points: 120 + 40, total: 50000 + (120 + 40) * 100 });
+    expect(saved.lines.map((l: { kind: string }) => l.kind)).toEqual(['reward', 'other']);
   });
 
   it('旧方式の記録は新方式の月に計上されず、新方式の月に旧方式の明細・採点は作れない', async () => {

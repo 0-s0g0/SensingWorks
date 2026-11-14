@@ -76,6 +76,8 @@ function TermBody({ c, label }: { c: TermTerms & Partial<TermContent>; label?: s
       <dd className="prewrap">{c.duties}</dd>
       <dt>提出物・成果物</dt>
       <dd className="prewrap">{c.deliverables}</dd>
+      <dt>提出物数</dt>
+      <dd>{c.deliverableCount ? `${c.deliverableCount}件` : '指定なし'}</dd>
       <dt>達成条件</dt>
       <dd className="prewrap">{c.criteria}</dd>
       <dt>ポイント</dt>
@@ -150,6 +152,7 @@ function TermEditor({
   const [f, setF] = useState({
     duties: initial?.duties ?? '',
     deliverables: initial?.deliverables ?? '',
+    deliverableCount: initial?.deliverableCount ? String(initial.deliverableCount) : '',
     criteria: initial?.criteria ?? '',
     points: initial ? String(initial.points) : '',
     deadline: initial?.deadline ?? '',
@@ -162,7 +165,10 @@ function TermEditor({
       className="term-form"
       onSubmit={async (e) => {
         e.preventDefault();
-        await onSubmit({ ...f, points: Number(f.points) }, reason);
+        await onSubmit(
+          { ...f, points: Number(f.points), deliverableCount: Number(f.deliverableCount || 0) },
+          reason,
+        );
       }}
     >
       <Field label="業務内容">
@@ -184,6 +190,16 @@ function TermEditor({
           rows={3}
           maxLength={5000}
           required
+        />
+      </Field>
+      <Field label="提出物数（任意・件）">
+        <input
+          type="number"
+          min={0}
+          max={1000}
+          step={1}
+          value={f.deliverableCount}
+          onChange={set('deliverableCount')}
         />
       </Field>
       <div className="form-grid">
@@ -226,6 +242,7 @@ function SubmissionView({ sub, term }: { sub: RewardSubmission; term?: RewardTer
         {term && term.missionTitle ? '' : ''}
       </p>
       <p className="prewrap">{sub.workSummary}</p>
+      {sub.deliverableCount > 0 && <p>提出物数：{sub.deliverableCount}件</p>}
       {sub.links.length > 0 && (
         <ul className="artifact-links">
           {sub.links.map((l) => (
@@ -267,6 +284,7 @@ function SubmitForm({ term }: { term: RewardTerm }) {
     .slice(0, 16);
   const [summary, setSummary] = useState('');
   const [links, setLinks] = useState('');
+  const [count, setCount] = useState('');
   const [note, setNote] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   return (
@@ -280,6 +298,7 @@ function SubmitForm({ term }: { term: RewardTerm }) {
             payload: {
               termId: term.id,
               workSummary: summary,
+              deliverableCount: Number(count || 0),
               links: links
                 .split('\n')
                 .map((l) => l.trim())
@@ -293,6 +312,7 @@ function SubmitForm({ term }: { term: RewardTerm }) {
         if (ok) {
           setSummary('');
           setLinks('');
+          setCount('');
           setNote('');
           setPicked([]);
         }
@@ -310,6 +330,16 @@ function SubmitForm({ term }: { term: RewardTerm }) {
       </Field>
       <Field label="成果物・保存先のリンク（1行に1つ、https://…）">
         <textarea value={links} onChange={(e) => setLinks(e.target.value)} rows={2} />
+      </Field>
+      <Field label="提出物数（任意・件）">
+        <input
+          type="number"
+          min={0}
+          max={1000}
+          step={1}
+          value={count}
+          onChange={(e) => setCount(e.target.value)}
+        />
       </Field>
       <fieldset>
         <legend>関連する週報（任意）</legend>

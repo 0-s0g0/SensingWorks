@@ -15,6 +15,7 @@ import { calculateTermsPayment, preparePayment, type PaymentStatement } from '..
 const content = {
   duties: 'CSIを取得して手順書を作る',
   deliverables: '手順書（PDF）',
+  deliverableCount: 2,
   criteria: '3条件で取得でき、再現手順が通じること',
   points: 120,
   deadline: '2026-10-25',
@@ -60,6 +61,7 @@ const submit = (s: State, termId = TERM, who = 'demo-aoki') =>
       payload: {
         termId,
         workSummary: '3条件で取得しました',
+        deliverableCount: 2,
         links: ['https://example.com/r'],
         reportIds: [],
         note: '',
@@ -277,6 +279,42 @@ describe('成果の提出と承認', () => {
       ),
     ).toThrow('週報');
     const one = submit(s);
+    expect(one.rewardSubmissions[0].deliverableCount).toBe(2);
+    for (const bad of [-1, 1.5, 1001, '3'])
+      expect(() =>
+        run(
+          s,
+          {
+            type: 'rewardSubmit',
+            payload: {
+              termId: TERM,
+              workSummary: 'x',
+              deliverableCount: bad,
+              links: [],
+              reportIds: [],
+              note: '',
+            },
+          },
+          'demo-aoki',
+        ),
+      ).toThrow('提出物数');
+    // 提出物数は任意（未入力は0）。条件の提出物数も同様。
+    const none = run(
+      s,
+      {
+        type: 'rewardSubmit',
+        payload: { termId: TERM, workSummary: 'x', links: [], reportIds: [], note: '' },
+      },
+      'demo-aoki',
+    );
+    expect(none.rewardSubmissions[0].deliverableCount).toBe(0);
+    expect(() =>
+      create(base(), 'demo-owner', { content: { ...content, deliverableCount: -1 } }),
+    ).toThrow('提出物数');
+    expect(
+      create(base(), 'demo-owner', { content: { ...content, deliverableCount: undefined } })
+        .rewardTerms[0].draft?.deliverableCount,
+    ).toBe(0);
     expect(one.rewardSubmissions[0]).toMatchObject({
       id: SUB,
       attempt: 1,
@@ -834,6 +872,43 @@ describe('月次集計・明細（確定済みのデータだけを使う）', (
         'demo-owner',
       ),
     ).toThrow('明細');
+  });
+});
+
+describe('明細の「その他」（任意）', () => {
+  it('確定ポイントとは別に、内容付きのポイントを明細に加えられる。発行後は内訳に残り、ずれ判定に影響しない', () => {
+    const s = confirmed();
+    const withOther = issue(s, { otherPoints: 50, otherNote: '追加の再測定' });
+    const st = withOther.paymentStatements[0];
+    expect(st.calculation).toMatchObject({ points: 170, variable: 17000, total: 67000 });
+    expect(st.lines?.map((l) => [l.kind, l.points])).toEqual([
+      ['reward', 120],
+      ['other', 50],
+    ]);
+    expect(st.lines?.find((l) => l.kind === 'other')).toMatchObject({
+      reason: '追加の再測定',
+      countedMonth: termsStartMonth,
+    });
+    const row = monthlySettlement(withOther, termsStartMonth).find(
+      (r) => r.person.id === 'demo-aoki',
+    )!;
+    expect(row.issues).not.toContain('発行後にポイントの確定・訂正あり');
+    expect(row.points).toBe(170);
+    // 空欄・0は加えない。理由なし・負数・小数・範囲外は拒否。
+    expect(issue(s, { otherPoints: 0 }).paymentStatements[0].lines).toHaveLength(1);
+    expect(issue(s, { otherPoints: undefined }).paymentStatements[0].calculation?.points).toBe(120);
+    expect(() => issue(s, { otherPoints: 50, otherNote: ' ' })).toThrow('内容');
+    for (const bad of [-1, 1.5, 1000001, '5'])
+      expect(() => issue(s, { otherPoints: bad, otherNote: 'x' })).toThrow('その他');
+    // 変更は訂正（再発行）になり、理由が必要。
+    expect(() => issue(withOther, { otherPoints: 80, otherNote: '追加の再測定' })).toThrow('理由');
+    const fixed = issue(withOther, {
+      otherPoints: 80,
+      otherNote: '追加の再測定',
+      changeReason: 'その他を修正',
+    });
+    expect(fixed.paymentStatements[0].calculation?.points).toBe(200);
+    expect(fixed.paymentRevisions[1].before?.calculation?.points).toBe(170);
   });
 });
 

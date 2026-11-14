@@ -26,6 +26,8 @@ export type TermTerms = {
   duties: string;
   /** 提出物・成果物 */
   deliverables: string;
+  /** 提出物の数（任意。0は指定なし）。 */
+  deliverableCount: number;
   /** 達成条件 */
   criteria: string;
   points: number;
@@ -86,6 +88,8 @@ export type RewardSubmission = {
   termVersion: number;
   attempt: number;
   workSummary: string;
+  /** 提出した成果物の数（任意。0は未記入）。 */
+  deliverableCount: number;
   links: string[];
   /** 関連する週報のID（`${userId}_${weekStart}`）。 */
   reportIds: string[];
@@ -174,7 +178,8 @@ export type PaymentState = {
 };
 /** 発行する明細に写す1行（確定した報酬、または訂正）。 */
 export type StatementLine = {
-  kind: 'reward' | 'correction';
+  /** 'other' は、明細を発行するときに管理者が加える「その他」のポイント（任意）です。 */
+  kind: 'reward' | 'correction' | 'other';
   refId: string;
   termId: string;
   missionTitle: string;
@@ -216,6 +221,7 @@ export const correctionMonthOf = (createdAt: string) => countedMonthOf(createdAt
 export const emptyTerms = (): TermTerms => ({
   duties: '',
   deliverables: '',
+  deliverableCount: 0,
   criteria: '',
   points: 0,
   deadline: '',
@@ -226,6 +232,13 @@ const validDate = (value: string) =>
   Number.isFinite(Date.parse(value)) &&
   new Date(value).toISOString().slice(0, 10) === value;
 
+/** 提出物の数。未入力は0（指定なし）。 */
+export function count(value: unknown, label = '提出物数') {
+  if (value === undefined || value === null || value === '') return 0;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 1000)
+    throw Error(`${label}は0〜1,000の整数で入力してください。`);
+  return value;
+}
 export function validateTerms(value: unknown): TermTerms {
   const t = value as Partial<TermTerms> | null;
   if (!t || typeof t !== 'object') throw Error('報酬条件を入力してください。');
@@ -248,6 +261,7 @@ export function validateTerms(value: unknown): TermTerms {
   return {
     duties: t.duties!.trim(),
     deliverables: t.deliverables!.trim(),
+    deliverableCount: count(t.deliverableCount),
     criteria: t.criteria!.trim(),
     points: t.points,
     deadline: t.deadline,
@@ -256,12 +270,14 @@ export function validateTerms(value: unknown): TermTerms {
 export const sameTerms = (a: TermTerms, b: TermTerms) =>
   a.duties === b.duties &&
   a.deliverables === b.deliverables &&
+  a.deliverableCount === b.deliverableCount &&
   a.criteria === b.criteria &&
   a.points === b.points &&
   a.deadline === b.deadline;
 export const termsOf = (c: TermContent | AckedContent | TermTerms): TermTerms => ({
   duties: c.duties,
   deliverables: c.deliverables,
+  deliverableCount: c.deliverableCount,
   criteria: c.criteria,
   points: c.points,
   deadline: c.deadline,
@@ -331,6 +347,35 @@ export function statementLines(state: State, userId: string, month: string): Sta
       };
     });
   return [...rewards, ...corrections].sort((a, b) => a.refId.localeCompare(b.refId));
+}
+export const maxOtherPoints = 1000000;
+/** 明細に加える「その他」の行。ポイントが0なら加えません。理由（内容）が必須です。 */
+export function otherLine(
+  statementId: string,
+  month: string,
+  points: unknown,
+  note: unknown,
+): StatementLine | null {
+  const p = points === undefined || points === null || points === '' ? 0 : points;
+  if (typeof p !== 'number' || !Number.isSafeInteger(p) || p < 0 || p > maxOtherPoints)
+    throw Error(
+      `その他のポイントは0〜${maxOtherPoints.toLocaleString()}の整数で入力してください。`,
+    );
+  const text = String(note ?? '').trim();
+  if (text.length > 2000) throw Error('その他の内容は2,000文字以内で入力してください。');
+  if (!p) return null;
+  if (!text) throw Error('その他のポイントには、内容（理由）を入力してください。');
+  return {
+    kind: 'other',
+    refId: `other_${statementId}`,
+    termId: '',
+    missionTitle: 'その他',
+    wbsCode: '',
+    termVersion: 0,
+    points: p,
+    countedMonth: month,
+    reason: text,
+  };
 }
 export const linePoints = (lines: StatementLine[]) => lines.reduce((n, l) => n + l.points, 0);
 

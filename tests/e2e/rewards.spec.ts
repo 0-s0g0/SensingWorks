@@ -118,3 +118,38 @@ test('差し戻し→条件の変更と再確認→再提出→承認→訂正�
   await page.goto('/profile');
   await expect(page.getByRole('row').filter({ hasText: '青木 海斗' })).toContainText('255pt');
 });
+
+test('明細の発行時に、確定ポイントの表示と「その他」（任意）のポイントを加えられる（デモモード）', async ({
+  page,
+}) => {
+  await page.goto('/rewards');
+  await switchTo(page, owner);
+  await page.getByLabel('工程（中工程）').selectOption('mission-2-3');
+  await page.getByRole('combobox', { name: /担当者/ }).selectOption({ label: '青木 海斗' });
+  await page.getByLabel('業務内容').fill('作業');
+  await page.getByLabel('提出物・成果物').fill('成果物');
+  await page.getByLabel(/^達成条件/).fill('条件');
+  await page.getByLabel(/^ポイント数/).fill('100');
+  await page.getByLabel('提出期限').fill('2026-12-20');
+  await page.getByRole('button', { name: '下書きとして作成' }).click();
+  await page.getByRole('button', { name: '担当者に提示する' }).click();
+  await switchTo(page, team);
+  await page.getByRole('button', { name: '内容を確認しました' }).click();
+  await page.getByLabel('作業内容').fill('実施しました');
+  await page.getByRole('button', { name: '提出する' }).click();
+  await switchTo(page, owner);
+  await page.getByRole('button', { name: '承認してポイントを確定' }).click();
+  await page.goto('/admin');
+  await page
+    .getByRole('button', { name: /青木 海斗/ })
+    .first()
+    .click();
+  await expect(page.getByText('このポイント：100 pt')).toBeVisible();
+  await page.getByLabel('その他のポイント（任意）').fill('30');
+  await expect(page.getByRole('button', { name: '明細を発行' })).toBeDisabled();
+  await page.getByLabel(/^その他の内容/).fill('追加の再測定');
+  await expect(page.getByLabel('支払明細プレビュー')).toContainText('ポイント合計：130 pt');
+  await page.getByRole('button', { name: '明細を発行' }).click();
+  await expect(page.getByRole('region', { name: '発行済みの明細' })).toContainText('130 pt');
+  await expect(page.getByRole('region', { name: '発行済みの明細' })).toContainText('追加の再測定');
+});

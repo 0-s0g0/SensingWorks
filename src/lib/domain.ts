@@ -9,9 +9,11 @@ import { extraAwardId, validMonth, weekMaxPoints, weeklyAwardId } from './points
 import {
   correctionKinds,
   correctionMonthOf,
+  count,
   countedMonthOf,
   firstTermId,
   maxTermsPerPair,
+  otherLine,
   sameTerms,
   startConfirmed,
   statementLines,
@@ -543,7 +545,19 @@ export function transition(state: State, action: Action, actor: Profile): State 
         actor.id,
         now,
         (previous?.revision ?? 0) + 1,
-        termsMonth ? statementLines(s, item.userId, month) : undefined,
+        termsMonth
+          ? [
+              ...statementLines(s, item.userId, month),
+              ...((o) => (o ? [o] : []))(
+                otherLine(
+                  item.id,
+                  month,
+                  (item as Record<string, unknown>).otherPoints,
+                  (item as Record<string, unknown>).otherNote,
+                ),
+              ),
+            ]
+          : undefined,
         legacyReissue,
       );
       const withoutId = ({ id: _id, ...data }: PaymentStatement) => data;
@@ -755,6 +769,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
         termVersion: t.effective.version,
         attempt,
         workSummary,
+        deliverableCount: count(p.deliverableCount),
         links,
         reportIds,
         note,
