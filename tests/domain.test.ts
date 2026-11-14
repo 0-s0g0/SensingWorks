@@ -116,30 +116,12 @@ describe('shared completion and integer point awards', () => {
     expect(() => validateAllocation({ a: 60, b: 50 }, ['a', 'b'], 100, 'ポイント')).toThrow();
     expect(distribute(100, ['a', 'b', 'c'])).toEqual({ a: 34, b: 33, c: 33 });
   });
-  it('reference tasks never approve their parent and unrelated members cannot edit', () => {
-    let s = createSeed();
-    const m = s.wbsItems.find((m) => m.id === 'mission-2-2')!;
-    for (const c of s.wbsItems.filter((c) => c.parentId === m.id))
-      s = transition(
-        s,
-        { type: 'subtask', payload: { id: c.id, status: 'COMPLETED' } },
-        s.users[0],
-      );
-    expect(s.wbsItems.find((x) => x.id === m.id)?.status).toBe('IN_PROGRESS');
-    expect(() =>
-      transition(
-        s,
-        { type: 'subtask', payload: { id: 'mission-3-1-step-1', status: 'COMPLETED' } },
-        s.users[0],
-      ),
-    ).toThrow('担当者');
-  });
   it('keeps rewards separate from every public WBS and counts actual awarded points', () => {
     const s = createSeed();
     expect(s.wbsItems.every((m) => !('rewardAmount' in m) && !('reward_amount' in m))).toBe(true);
     expect(earnedPoints(s, 'demo-aoki')).toBe(230);
   });
-  it('permits at most six assignees and preserves reference progress during editable mission changes', () => {
+  it('permits at most six assignees during editable mission changes', () => {
     let s = createSeed();
     const m = s.wbsItems.find((m) => m.id === 'mission-2-3')!;
     const item = { ...m, status: 'OPEN' as const };
@@ -151,26 +133,13 @@ describe('shared completion and integer point awards', () => {
           payload: {
             item: { ...item, assigneeIds: Array(7).fill('demo-aoki') },
             totalAmount: 3000,
-            checklist: [],
           },
         },
         s.users[3],
       ),
     ).toThrow();
-    s = transition(
-      s,
-      { type: 'subtask', payload: { id: 'mission-2-3-step-1', status: 'COMPLETED' } },
-      s.users[3],
-    );
-    s = transition(
-      s,
-      {
-        type: 'mission',
-        payload: { item, totalAmount: 3000, checklist: ['環境確認', '計測', '記録'] },
-      },
-      s.users[3],
-    );
-    expect(s.wbsItems.find((c) => c.id === 'mission-2-3-step-1')?.status).toBe('COMPLETED');
+    s = transition(s, { type: 'mission', payload: { item, totalAmount: 3000 } }, s.users[3]);
+    expect(s.wbsItems.find((c) => c.id === 'mission-2-3')?.assigneeIds).toEqual(item.assigneeIds);
   });
 });
 describe('shared reports and availability', () => {
@@ -232,21 +201,56 @@ it('any active member can replace assignees without changing mission conditions 
 });
 
 it('start dates are optional, editable by assignees and cannot exceed deadlines', () => {
-  const s = createSeed(), actor = s.users.find((u) => u.id === 'demo-aoki')!;
-  const next = transition(s, { type: 'schedule', payload: { missionId: 'mission-2-2', startDate: '2026-09-21' } }, actor);
+  const s = createSeed(),
+    actor = s.users.find((u) => u.id === 'demo-aoki')!;
+  const next = transition(
+    s,
+    { type: 'schedule', payload: { missionId: 'mission-2-2', startDate: '2026-09-21' } },
+    actor,
+  );
   expect(next.wbsItems.find((m) => m.id === 'mission-2-2')?.startDate).toBe('2026-09-21');
-  for (const date of ['2027-04-01', '2027-02-30']) expect(() => transition(s, { type: 'schedule', payload: { missionId: 'mission-2-2', startDate: date } }, actor)).toThrow();
-  expect(transition(next, { type: 'schedule', payload: { missionId: 'mission-2-2', startDate: '' } }, actor).wbsItems.find((m) => m.id === 'mission-2-2')?.startDate).toBe('');
+  for (const date of ['2027-04-01', '2027-02-30'])
+    expect(() =>
+      transition(
+        s,
+        { type: 'schedule', payload: { missionId: 'mission-2-2', startDate: date } },
+        actor,
+      ),
+    ).toThrow();
+  expect(
+    transition(
+      next,
+      { type: 'schedule', payload: { missionId: 'mission-2-2', startDate: '' } },
+      actor,
+    ).wbsItems.find((m) => m.id === 'mission-2-2')?.startDate,
+  ).toBe('');
 });
 
 it('management-only Admin manages work but cannot be assigned or submit weekly reports', () => {
   const s = createSeed();
   const admin = { id: 'admin', name: '管理専用', role: 'ADMIN' as const, active: true };
   s.users.push(admin);
-  expect(transition(s, { type: 'phase', payload: { id: 'phase-1', title: 'Admin edit' } }, admin).wbsItems.find((w) => w.id === 'phase-1')?.title).toBe('Admin edit');
-  expect(() => transition(s, { type: 'assignment', payload: { missionId: 'mission-2-2', assigneeIds: [admin.id], primaryId: admin.id } }, admin)).toThrow();
+  expect(
+    transition(
+      s,
+      { type: 'phase', payload: { id: 'phase-1', title: 'Admin edit' } },
+      admin,
+    ).wbsItems.find((w) => w.id === 'phase-1')?.title,
+  ).toBe('Admin edit');
+  expect(() =>
+    transition(
+      s,
+      {
+        type: 'assignment',
+        payload: { missionId: 'mission-2-2', assigneeIds: [admin.id], primaryId: admin.id },
+      },
+      admin,
+    ),
+  ).toThrow();
   expect(() => transition(s, { type: 'report', payload: {} }, admin)).toThrow();
-  expect(() => transition(s, { type: 'availability', payload: { userId: admin.id, cells: [] } }, admin)).toThrow();
+  expect(() =>
+    transition(s, { type: 'availability', payload: { userId: admin.id, cells: [] } }, admin),
+  ).toThrow();
 });
 
 it('accepts MID slots through 23:00–midnight and rejects hours outside 9–23', () => {
@@ -271,6 +275,15 @@ it('prevents ADMIN from editing or clearing another participant MID schedule', (
   const admin = { id: 'admin', name: 'Admin', role: 'ADMIN' as const, active: true };
   state.users.push(admin);
   for (const status of ['AVAILABLE', null]) {
-    expect(() => transition(state, { type: 'availability', payload: { userId: state.users[0].id, cells: [{ date: '2026-09-25', hour: 23, status }] } }, admin)).toThrow(/閲覧専用/);
+    expect(() =>
+      transition(
+        state,
+        {
+          type: 'availability',
+          payload: { userId: state.users[0].id, cells: [{ date: '2026-09-25', hour: 23, status }] },
+        },
+        admin,
+      ),
+    ).toThrow(/閲覧専用/);
   }
 });

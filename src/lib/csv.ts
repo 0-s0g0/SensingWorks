@@ -2,7 +2,7 @@ import { compareUsers, isParticipant } from './domain';
 import { weeklyFields, weeklyWeeks, weeklyStatus } from './weekly';
 import { inWeek, missionsOf } from './domain';
 import { addDays } from 'date-fns';
-import { effectiveStatus, referenceLabels, statusLabels, type State } from './domain';
+import { effectiveStatus, statusLabels, type State } from './domain';
 import { format, jstDate } from './time';
 
 type CsvValue = string | number | null | undefined;
@@ -44,7 +44,6 @@ export function wbsCsv(state: State) {
       '大工程',
       '担当者',
       '主担当',
-      '担当の参照元',
       'ステータス',
       'ステータスコード',
       '開始日',
@@ -62,23 +61,20 @@ export function wbsCsv(state: State) {
   );
   for (const item of ordered) {
     const parent = state.wbsItems.find((p) => p.id === item.parentId);
-    const mission = item.level === 3 ? parent : item.level === 2 ? item : undefined;
+    const mission = item.level === 2 ? item : undefined;
     const phase = item.level === 1 ? item : state.wbsItems.find((p) => p.id === mission?.parentId);
     const status = effectiveStatus(item, state.wbsItems);
     const children = state.wbsItems.filter((c) => c.parentId === item.id);
     const done = children.filter((c) => c.status === 'COMPLETED').length;
     rows.push([
-      ['', '大工程', '中工程', '小工程'][item.level],
+      ['', '大工程', '中工程'][item.level],
       item.wbsCode,
       item.title,
       parent?.wbsCode,
       phase?.title,
       mission?.assigneeIds.map(name).join(' / ') ?? '',
       mission?.primaryId ? name(mission.primaryId) : '',
-      item.level === 3 ? `中工程 ${mission?.wbsCode ?? ''}` : item.level === 2 ? '中工程自身' : '',
-      item.level === 3
-        ? (referenceLabels[status as keyof typeof referenceLabels] ?? statusLabels[status])
-        : statusLabels[status],
+      statusLabels[status],
       status,
       item.startDate ?? '',
       item.deadline,
@@ -89,9 +85,9 @@ export function wbsCsv(state: State) {
           return d ? `${d.wbsCode} ${d.title}` : id;
         })
         .join(' / '),
-      item.level < 3 ? done : '',
-      item.level < 3 ? children.length : '',
-      item.level < 3 && children.length ? Math.round((done / children.length) * 100) : '',
+      item.level === 1 ? done : '',
+      item.level === 1 ? children.length : '',
+      item.level === 1 && children.length ? Math.round((done / children.length) * 100) : '',
     ]);
   }
   return encodeCsv(rows);

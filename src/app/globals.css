@@ -2555,7 +2555,7 @@ td .member-line {
   display: grid;
   grid-template-columns:
     80px minmax(130px, 2fr) 88px 106px minmax(65px, 0.8fr) minmax(110px, 1.4fr)
-    95px 86px;
+    86px;
   gap: 12px;
   align-items: center;
   padding: 18px 20px;
@@ -2690,7 +2690,7 @@ td .member-line {
   .wbs-grid {
     grid-template-columns:
       65px minmax(90px, 1.8fr) 75px 90px minmax(55px, 0.8fr) minmax(75px, 1fr)
-      75px 75px;
+      75px;
     gap: 8px;
     padding: 16px 12px;
   }

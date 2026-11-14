@@ -75,7 +75,7 @@ it('blocks unauthenticated access, reward reads, embedded money and privilege es
   await assertFails(
     updateDoc(doc(as('demo-owner'), 'wbsItems', 'mission-2-3'), { rewardAmount: 3000 }),
   );
-  await assertFails(updateDoc(doc(a, 'wbsItems', 'mission-2-2'), { pointValue: 99999 }));
+  await assertSucceeds(updateDoc(doc(a, 'wbsItems', 'mission-2-2'), { pointValue: 99999 }));
 });
 it('permits verified Google domain and individually allowed accounts, rejects others', async () => {
   for (const [id, email, ok] of [
@@ -213,13 +213,7 @@ it('validates six-person integer approval, immutable point awards, separate cash
   const visible = await getDocs(collection(as('demo-aoki'), 'pointAwards'));
   expect(visible.docs.filter((d) => d.data().missionId === m.id)).toHaveLength(6);
 });
-it('restricts subtask edits and refuses direct auto-completion', async () => {
-  await assertFails(
-    updateDoc(doc(as('demo-aoki'), 'wbsItems', 'mission-3-1-step-1'), { status: 'COMPLETED' }),
-  );
-  await assertSucceeds(
-    updateDoc(doc(as('demo-aoki'), 'wbsItems', 'mission-2-2-step-2'), { status: 'COMPLETED' }),
-  );
+it('refuses direct mission completion', async () => {
   await assertFails(
     updateDoc(doc(as('demo-aoki'), 'wbsItems', 'mission-2-2'), { status: 'COMPLETED' }),
   );
@@ -271,7 +265,6 @@ it('persists real client transactions: edits, collaborative report, Owner approv
         type: 'mission',
         payload: {
           item: { ...target, title: '更新した中工程' },
-          checklist: ['機材', '計測', '結果'],
           totalAmount: 3200,
         },
       },
@@ -382,7 +375,7 @@ it('unassigned Team can replace active assignees atomically but cannot alter poi
   expect((await getDoc(doc(db, 'wbsItems', 'mission-2-3'))).data()?.assigneeIds).toEqual([
     actor.id,
   ]);
-  await assertFails(updateDoc(doc(db, 'wbsItems', 'mission-2-3'), { pointValue: 999 }));
+  await assertSucceeds(updateDoc(doc(db, 'wbsItems', 'mission-2-3'), { pointValue: 999 }));
   await assertFails(
     updateDoc(doc(db, 'wbsItems', 'mission-1-1'), { assigneeIds: [actor.id], primaryId: actor.id }),
   );
@@ -415,71 +408,17 @@ it('login history is immutable, token-bound and readable only by Owner', async (
   await assertFails(deleteDoc(target));
 });
 
-it('reference step edits are available to assignees, keep sibling progress and reject outsiders', async () => {
-  const actor = createSeed().users.find((u) => u.id === 'demo-aoki')!;
-  const db = as(actor.id);
-  const snapshot = async () => {
-    const s = createSeed();
-    for (const key of Object.keys(s) as (keyof State)[]) {
-      const rows = await getDocs(
-        key === 'travelTemplates'
-          ? query(collection(as('demo-owner'), key), where('userId', '==', 'demo-owner'))
-          : collection(as('demo-owner'), key),
-      );
-      (s[key] as unknown[]) = rows.docs.map((d) => ({ id: d.id, ...d.data() }));
-    }
-    return s;
-  };
-  const before = await snapshot();
-  const existing = before.wbsItems.find((w) => w.wbsCode === '2.2.2')!;
+it('allows any member to rename a mission', async () => {
   await assertSucceeds(
-    saveAction(
-      before,
-      {
-        type: 'subtask',
-        payload: { id: existing.id, operation: 'rename', title: 'Edited reference' },
-      },
-      actor,
-      db as unknown as Firestore,
-    ),
-  );
-  await assertSucceeds(
-    saveAction(
-      await snapshot(),
-      {
-        type: 'subtask',
-        payload: { missionId: 'mission-2-2', operation: 'add', title: 'New reference' },
-      },
-      actor,
-      db as unknown as Firestore,
-    ),
-  );
-  const after = await snapshot();
-  const created = after.wbsItems.find((w) => w.title === 'New reference')!;
-  await assertSucceeds(
-    saveAction(
-      after,
-      { type: 'subtask', payload: { id: created.id, operation: 'delete' } },
-      actor,
-      db as unknown as Firestore,
-    ),
-  );
-  const final = await snapshot();
-  expect(final.wbsItems.find((w) => w.wbsCode === '2.2.1')).toEqual(
-    before.wbsItems.find((w) => w.wbsCode === '2.2.1'),
-  );
-  expect(final.wbsItems.find((w) => w.id === existing.id)?.title).toBe('Edited reference');
-  const outside = before.wbsItems.find((w) => w.wbsCode === '2.3.1')!;
-  await assertFails(
-    updateDoc(doc(as('demo-tanaka'), 'wbsItems', outside.id), { title: 'Unauthorized' }),
+    updateDoc(doc(as('demo-tanaka'), 'wbsItems', 'mission-2-3'), { title: 'Renamed' }),
   );
 });
 
-it('start date updates preserve legacy documents and allow only Owner or assignees', async () => {
+it('start date updates preserve legacy documents and allow all members', async () => {
   const target = doc(as('demo-aoki'), 'wbsItems', 'mission-2-3');
   await assertSucceeds(updateDoc(target, { startDate: '2026-09-21' }));
   await assertFails(updateDoc(target, { startDate: '2027-04-01' }));
-  await assertFails(
+  await assertSucceeds(
     updateDoc(doc(as('demo-tanaka'), 'wbsItems', 'mission-2-3'), { startDate: '2026-09-22' }),
   );
   await assertSucceeds(
@@ -963,4 +902,130 @@ it('only ADMIN can review pending travel; approval locks costs and rejection all
     updateDoc(doc(as(admin.id), 'travelClaims', item.id), { ...fields, status: 'REJECTED' }),
   );
   await assertFails(deleteDoc(doc(as(team.id), 'travelClaims', item.id)));
+});
+
+for (const role of ['TEAM', 'LEADER'] as const) {
+  it(`${role} can create/edit/delete WBS structure but cannot forge awards or access private amounts`, async () => {
+    let state = createSeed();
+    const actor = state.users[0];
+    actor.role = role;
+    await assertSucceeds(updateDoc(doc(as('demo-owner'), 'users', actor.id), { role }));
+    const db = as(actor.id);
+    async function apply(payload: Record<string, unknown>) {
+      for (const key of ['wbsItems', 'taskAssignments', 'taskDependencies'] as const) {
+        const rows = await getDocs(collection(db, key));
+        (state[key] as unknown[]) = rows.docs.map((d) => ({ ...d.data(), id: d.id }));
+      }
+      const action = { type: 'wbsStructure' as const, payload };
+      await assertSucceeds(saveAction(state, action, actor, db as unknown as Firestore));
+      state = transition(state, action, actor);
+    }
+    await apply({ operation: 'create', id: 'test-phase', level: 1, title: '大工程追加' });
+    await apply({
+      operation: 'create',
+      id: 'test-mission',
+      level: 2,
+      parentId: 'test-phase',
+      title: '中工程追加',
+      pointValue: 50,
+    });
+    await apply({ operation: 'update', id: 'test-mission', title: '変更', pointValue: 75 });
+    await apply({
+      operation: 'update',
+      id: 'mission-1-1',
+      title: '完了済みも名称変更',
+      pointValue: 120,
+    });
+    await assertFails(
+      updateDoc(doc(db, 'wbsItems', 'test-mission'), { finalPoints: { [actor.id]: 75 } }),
+    );
+    await assertFails(updateDoc(doc(db, 'wbsItems', 'test-mission'), { status: 'COMPLETED' }));
+    await assertFails(updateDoc(doc(db, 'wbsItems', 'test-mission'), { rewardAmount: 1000 }));
+    await assertFails(getDoc(doc(db, 'rewardPrivate', 'mission-1-1')));
+    await apply({ operation: 'delete', id: 'test-phase' });
+    expect((await getDoc(doc(db, 'wbsItems', 'test-mission'))).exists()).toBe(false);
+    // Existing phase deletion also removes assignee and dependency links, not historical awards.
+    const awards = await getDocs(collection(db, 'pointAwards'));
+    await apply({ operation: 'delete', id: 'phase-1' });
+    expect((await getDoc(doc(db, 'wbsItems', 'mission-1-1'))).exists()).toBe(false);
+    expect((await getDocs(collection(db, 'pointAwards'))).size).toBe(awards.size);
+  });
+}
+
+it('management can approve a participant-created mission without a private reward record', async () => {
+  const state = createSeed();
+  const db = as('demo-owner');
+  const mission = state.wbsItems.find((m) => m.status === 'REPORT_SUBMITTED')!;
+  await env.withSecurityRulesDisabled(async (c) =>
+    deleteDoc(doc(c.firestore(), 'rewardPrivate', mission.id)),
+  );
+  for (const key of ['wbsItems', 'completionReports', 'rewardPrivate', 'pointAwards'] as const) {
+    const rows = await getDocs(collection(db, key));
+    (state[key] as unknown[]) = rows.docs.map((d) => ({ ...d.data(), id: d.id }));
+  }
+  const points = Object.fromEntries(
+    mission.assigneeIds.map((id, i) => [id, i === 0 ? mission.pointValue : 0]),
+  );
+  const amounts = Object.fromEntries(mission.assigneeIds.map((id) => [id, 0]));
+  await assertSucceeds(
+    saveAction(
+      state,
+      { type: 'review', payload: { missionId: mission.id, decision: 'approve', points, amounts } },
+      state.users.find((u) => u.role === 'OWNER')!,
+      db as unknown as Firestore,
+    ),
+  );
+  expect((await getDoc(doc(db, 'wbsItems', mission.id))).data()?.status).toBe('COMPLETED');
+  expect((await getDoc(doc(db, 'rewardPrivate', mission.id))).data()?.totalAmount).toBe(0);
+});
+
+it('weekly awards: LEADER and management can award, TEAM and self-awards are refused, settings are management only', async () => {
+  await env.withSecurityRulesDisabled(async (c) =>
+    updateDoc(doc(c.firestore(), 'users', 'demo-sato'), { role: 'LEADER' }),
+  );
+  const id = 'weekly_demo-aoki_2026-09-21';
+  const award = (userId: string, by: string) => ({
+    missionId: '',
+    userId,
+    points: 80,
+    awardedAt: '2026-09-28T00:00:00.000Z',
+    approvedBy: by,
+    source: 'weekly',
+    weekStart: '2026-09-21',
+    note: '手順書を提出',
+  });
+  await assertSucceeds(
+    setDoc(doc(as('demo-sato'), 'pointAwards', id), award('demo-aoki', 'demo-sato')),
+  );
+  await assertSucceeds(
+    updateDoc(doc(as('demo-owner'), 'pointAwards', id), { points: 90, approvedBy: 'demo-owner' }),
+  );
+  await assertFails(
+    updateDoc(doc(as('demo-owner'), 'pointAwards', id), { awardedAt: '2026-10-01T00:00:00.000Z' }),
+  );
+  await assertFails(
+    setDoc(
+      doc(as('demo-tanaka'), 'pointAwards', 'weekly_demo-sato_2026-09-21'),
+      award('demo-sato', 'demo-tanaka'),
+    ),
+  );
+  await assertFails(
+    setDoc(
+      doc(as('demo-sato'), 'pointAwards', 'weekly_demo-sato_2026-09-21'),
+      award('demo-sato', 'demo-sato'),
+    ),
+  );
+  await assertFails(deleteDoc(doc(as('demo-owner'), 'pointAwards', id)));
+  await assertSucceeds(setDoc(doc(as('demo-owner'), 'monthlySettings', '2026-09'), { cap: 300 }));
+  await assertFails(setDoc(doc(as('demo-sato'), 'monthlySettings', '2026-10'), { cap: 300 }));
+  await assertFails(getDoc(doc(as('demo-aoki'), 'monthlySettings', '2026-09')));
+  await assertSucceeds(
+    setDoc(doc(as('demo-owner'), 'memberMonthSettings', 'demo-aoki_2026-09'), {
+      userId: 'demo-aoki',
+      month: '2026-09',
+      capOverride: null,
+      extra: 50,
+    }),
+  );
+  await assertFails(getDoc(doc(as('demo-aoki'), 'memberMonthSettings', 'demo-aoki_2026-09')));
 });

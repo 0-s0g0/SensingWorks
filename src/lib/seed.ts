@@ -94,18 +94,6 @@ export function createSeed(): State {
         finalPoints: completedAt ? distribute(pointValue, assigneeIds) : {},
       };
       s.wbsItems.push(m);
-      ['環境・機材を確認する', '実装・計測を行う', '結果を整理して共有する'].forEach((title, k) =>
-        s.wbsItems.push({
-          ...blank,
-          id: `${id}-step-${k + 1}`,
-          parentId: id,
-          level: 3,
-          wbsCode: `${m.wbsCode}.${k + 1}`,
-          title,
-          status: n < 4 ? 'COMPLETED' : n === 4 && k === 0 ? 'COMPLETED' : 'OPEN',
-          order: m.order + (k + 1) / 100,
-        }),
-      );
       assigneeIds.forEach((userId) =>
         s.taskAssignments.push({
           id: `${id}_${userId}`,
@@ -185,6 +173,8 @@ export function initialProject(): State {
     paymentStatements: [],
     paymentRevisions: [],
     aiFeeSettings: [],
+    monthlySettings: [],
+    memberMonthSettings: [],
     travelClaims: [],
     travelDeclarations: [],
     travelTemplates: [],

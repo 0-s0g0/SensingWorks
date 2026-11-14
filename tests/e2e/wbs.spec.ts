@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-test('WBS hierarchy, filters, shared reference progress and point display', async ({ page }) => {
+test('WBS hierarchy, filters and point display', async ({ page }) => {
   await page.goto('/wbs');
   await page.getByRole('button', { name: 'すべて展開', exact: true }).click();
   await expect(page.getByTestId('mission-2.2')).toContainText('100pt');
@@ -7,9 +7,7 @@ test('WBS hierarchy, filters, shared reference progress and point display', asyn
     page.getByTestId('mission-2.2').getByRole('img', { name: '田中 美咲' }),
   ).toBeVisible();
   await expect(page.getByTestId('mission-4.1')).toContainText('ロック中');
-  await page.getByLabel('2.2.2 ステータス', { exact: true }).selectOption('COMPLETED');
-  await expect(page.getByTestId('mission-2.2')).toContainText('小工程 2 / 3');
-  await page.getByLabel('WBSを検索').fill('2.2.2');
+  await page.getByLabel('WBSを検索').fill('2.2');
   await expect(page.getByTestId('phase-2')).toBeVisible();
   await expect(page.getByTestId('mission-2.1')).toHaveCount(0);
   await page.getByLabel('WBSを検索').fill('');
@@ -18,9 +16,6 @@ test('WBS hierarchy, filters, shared reference progress and point display', asyn
   await expect(page.getByTestId('mission-2.1')).toHaveCount(0);
   await page.getByRole('button', { name: 'ESP32複数台同時取得', exact: true }).first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(
-    page.getByRole('dialog').getByRole('checkbox', { name: '実装・計測を行う', exact: true }),
-  ).toBeChecked();
 });
 test('Owner assigns six people maximum and edits phase and WBS without a mission route', async ({
   page,
@@ -32,15 +27,15 @@ test('Owner assigns six people maximum and edits phase and WBS without a mission
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByTestId('phase-1')).toContainText('PoC設計・準備');
   await page.getByRole('button', { name: '中工程を追加', exact: true }).click();
-  await page.getByLabel('WBS番号', { exact: true }).fill('1.4');
-  await page.getByLabel('工程名', { exact: true }).fill('追加実験');
+  await page.getByLabel('中工程名', { exact: true }).fill('追加実験');
   await page.getByLabel('総ポイント', { exact: true }).fill('60');
-  await page.getByLabel('内部総報酬（円・Owner専用）').fill('7000');
-  await page.getByRole('checkbox', { name: '青木 海斗', exact: true }).check();
-  await page.getByRole('checkbox', { name: '田中 美咲', exact: true }).check();
-  await page.getByRole('button', { name: '中工程を保存', exact: true }).click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
   await page.getByRole('button', { name: 'すべて展開', exact: true }).click();
   await expect(page.getByTestId('mission-1.4')).toContainText('60pt');
+  await page.getByRole('button', { name: '1.4 担当者を変更', exact: true }).click();
+  await page.getByRole('checkbox', { name: '青木 海斗', exact: true }).check();
+  await page.getByRole('checkbox', { name: '田中 美咲', exact: true }).check();
+  await page.getByRole('button', { name: '担当者を保存', exact: true }).click();
   await expect(
     page.getByTestId('mission-1.4').getByRole('img', { name: '田中 美咲' }),
   ).toBeVisible();
@@ -92,22 +87,6 @@ test('Team changes another mission assignees through avatars and Owner sees sess
   await expect(page.getByRole('heading', { name: 'セッション管理・ログイン履歴' })).toBeVisible();
 });
 
-test('assigned Team can rename, add and delete reference steps without losing other progress', async ({ page }) => {
-  await page.goto('/wbs');
-  await page.getByRole('button', { name: 'すべて展開', exact: true }).click();
-  await page.getByRole('button', { name: '2.2.2 小工程を編集', exact: true }).click();
-  await page.getByLabel('小工程名', { exact: true }).fill('計測条件を調整する');
-  await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
-  await expect(page.getByTestId('step-2.2.2')).toContainText('計測条件を調整する');
-  await page.getByRole('button', { name: 'ESP32複数台同時取得', exact: true }).first().click();
-  await page.getByPlaceholder('新しい小工程を追加...').fill('追加の検証');
-  await page.getByRole('dialog').getByRole('button', { name: '追加', exact: true }).click();
-  await expect(page.getByRole('dialog').getByRole('checkbox', { name: '追加の検証', exact: true })).toBeVisible();
-  await page.getByRole('dialog').getByRole('button', { name: '削除', exact: true }).last().click();
-  await expect(page.getByRole('dialog').getByRole('checkbox', { name: '追加の検証', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('dialog').getByRole('checkbox', { name: '環境・機材を確認する', exact: true })).toBeChecked();
-});
-
 test('start date saves from WBS and remains after reload', async ({ page }) => {
   await page.goto('/wbs');
   await page.getByRole('button', { name: 'すべて展開', exact: true }).click();
@@ -120,14 +99,61 @@ test('start date saves from WBS and remains after reload', async ({ page }) => {
   await expect(page.getByTestId('mission-2.2')).toContainText('2026-09-21');
 });
 
-test('Team cannot open creation by URL or see amounts in an assigned mission editor', async ({ page }) => {
+test('Team can create by URL and edit points without seeing private amounts', async ({ page }) => {
   await page.goto('/wbs/#new');
   await expect(page.getByRole('heading', { name: 'プロジェクトWBS' })).toBeVisible();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '中工程を追加', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '閉じる', exact: true }).click();
+  await expect(page.getByRole('button', { name: '中工程を追加', exact: true })).toHaveCount(1);
   await page.goto('/wbs/#mission-2-2');
   await page.getByRole('button', { name: '中工程を編集', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toContainText('内部総報酬');
   await expect(page.getByRole('dialog').locator('input[name=totalAmount]')).toHaveCount(0);
   await expect(page.getByRole('dialog')).not.toContainText('¥');
 });
+
+for (const role of ['TEAM', 'LEADER'] as const) {
+  test(`${role} can create a phase, mission and step, edit points, then delete the phase`, async ({
+    page,
+  }) => {
+    await page.goto('/wbs');
+    await expect(page.getByRole('heading', { name: 'プロジェクトWBS' })).toBeVisible();
+    if (role === 'LEADER') {
+      await page.evaluate(() => {
+        const key = 'sensingworks-firebase-demo-v2';
+        const data = JSON.parse(localStorage.getItem(key)!);
+        data.state.users.find((u: { id: string }) => u.id === data.userId).role = 'LEADER';
+        localStorage.setItem(key, JSON.stringify(data));
+      });
+      await page.reload();
+    }
+    await page.getByRole('button', { name: '大工程を追加', exact: true }).click();
+    await page.getByLabel('大工程名', { exact: true }).fill('新しい大工程');
+    await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+    await page.getByRole('button', { name: '中工程を追加', exact: true }).click();
+    const parentId = await page
+      .getByRole('dialog')
+      .getByLabel('大工程', { exact: true })
+      .locator('option')
+      .filter({ hasText: '新しい大工程' })
+      .getAttribute('value');
+    await page.getByRole('dialog').getByLabel('大工程', { exact: true }).selectOption(parentId!);
+    await page.getByLabel('中工程名', { exact: true }).fill('新しい中工程');
+    await page.getByLabel('総ポイント', { exact: true }).fill('125');
+    await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+    await page.getByRole('button', { name: 'すべて展開', exact: true }).click();
+    await page.getByRole('button', { name: '新しい中工程', exact: true }).first().click();
+    await page.getByRole('button', { name: '中工程を編集', exact: true }).click();
+    await page.getByLabel('総ポイント', { exact: true }).fill('175');
+    await page.getByRole('dialog').getByRole('button', { name: '保存', exact: true }).click();
+    await page.reload();
+    await page.getByRole('button', { name: 'すべて展開', exact: true }).click();
+    const phase = page.locator('.wbs-phase-row').filter({ hasText: '新しい大工程' });
+    await phase.getByRole('button', { name: /大工程名を編集/ }).click();
+    await page.getByRole('button', { name: 'この工程を削除', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('合計2件');
+    await page.getByRole('button', { name: '削除する', exact: true }).click();
+    await expect(page.locator('.wbs-tree')).not.toContainText('新しい大工程');
+    await expect(page.locator('.wbs-tree')).not.toContainText('新しい中工程');
+  });
+}

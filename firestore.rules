@@ -34,7 +34,7 @@ service cloud.firestore {
   }
   function basicWbs(d) {
    return d.keys().hasOnly(['projectId','parentId','wbsCode','level','title','description','pointValue','status','deadline','startDate','assigneeIds','primaryId','dependencyIds','autoUnlock','order','completedAt','approvedBy','finalPoints'])
-    && validStart(d) && d.projectId == 'wifi-poc' && d.level in [1,2,3] && nonEmpty(d.title) && d.description is string && d.description.size() <= 20000
+    && validStart(d) && d.projectId == 'wifi-poc' && d.level in [1,2] && nonEmpty(d.title) && d.description is string && d.description.size() <= 20000
     && d.wbsCode is string && d.order is number && d.deadline is string && (d.deadline=='' || d.deadline.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))
     && d.autoUnlock is bool && d.assigneeIds is list && d.assigneeIds.size() <= 6 && d.assigneeIds.toSet().size() == d.assigneeIds.size()
     && d.dependencyIds is list && d.dependencyIds.size() <= 6 && d.dependencyIds.toSet().size() == d.dependencyIds.size()
@@ -84,15 +84,14 @@ service cloud.firestore {
    allow read: if member();
    allow write: if owner() && id=='wifi-poc' && request.resource.data.keys().hasOnly(['name','startDate','endDate']) && nonEmpty(request.resource.data.name);
   }
-  function phaseUpdate() { return owner() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title']) && nonEmpty(request.resource.data.title); }
-  function stepEditable(parent) {
-   return owner() || (member() && assigned(parent) && unlocked(parent) && (parent.status!='LOCKED' || parent.autoUnlock));
+  function phaseUpdate() { return member() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title']) && nonEmpty(request.resource.data.title); }
+  function structureUpdate() {
+   let d = request.resource.data;
+   return d.diff(resource.data).affectedKeys().hasOnly(['title','description','pointValue','deadline','startDate']) && basicWbs(d);
   }
-  function stepUpdate() {
-   let changes=request.resource.data.diff(resource.data).affectedKeys();
-   let parent=m(resource.data.parentId);
-   return (changes.hasOnly(['status','title']) && nonEmpty(request.resource.data.title) && request.resource.data.status in ['OPEN','IN_PROGRESS','COMPLETED','ON_HOLD'] && stepEditable(parent))
-    || (owner() && changes.hasOnly(['title','description','deadline','autoUnlock']) && nonEmpty(request.resource.data.title));
+  function removedDependenciesOnly() {
+   let d = request.resource.data;
+   return d.diff(resource.data).affectedKeys().hasOnly(['dependencyIds']) && d.dependencyIds is list && resource.data.dependencyIds.hasAll(d.dependencyIds);
   }
   function assignmentUpdate() {
    let d=request.resource.data;
@@ -115,28 +114,22 @@ service cloud.firestore {
   }
   match /wbsItems/{id} {
    allow read: if member();
-   allow create: if owner() && basicWbs(request.resource.data) && (
-    (request.resource.data.level==1 && request.resource.data.parentId==null && request.resource.data.pointValue==0 && request.resource.data.assigneeIds==[] && request.resource.data.dependencyIds==[] && request.resource.data.finalPoints=={}) ||
-    (request.resource.data.level==2 && ma(request.resource.data.parentId).level==1 && configurable(request.resource.data)) ||
-    (request.resource.data.level==3 && ma(request.resource.data.parentId).level==2 && request.resource.data.assigneeIds==[] && request.resource.data.dependencyIds==[] && request.resource.data.status=='OPEN' && request.resource.data.finalPoints=={})
+   allow create: if member() && basicWbs(request.resource.data) && request.resource.data.completedAt==null && request.resource.data.approvedBy==null && (
+    (request.resource.data.level==1 && request.resource.data.status=='OPEN' && request.resource.data.primaryId==null && request.resource.data.parentId==null && request.resource.data.pointValue==0 && request.resource.data.assigneeIds==[] && request.resource.data.dependencyIds==[] && request.resource.data.finalPoints=={}) ||
+    (request.resource.data.level==2 && ma(request.resource.data.parentId).level==1 && configurable(request.resource.data))
    );
-   allow update: if member() && (resource.data.level == 1 ? phaseUpdate() : resource.data.level == 3 ? stepUpdate() : (scheduleUpdate() || assignmentUpdate() || missionUpdate(id)));
-   allow create: if member() && request.resource.data.level==3 && basicWbs(request.resource.data)
-    && ma(request.resource.data.parentId).level==2 && stepEditable(ma(request.resource.data.parentId))
-    && request.resource.data.projectId==ma(request.resource.data.parentId).projectId
-    && request.resource.data.assigneeIds==[] && request.resource.data.primaryId==null && request.resource.data.dependencyIds==[]
-    && request.resource.data.status=='OPEN' && request.resource.data.finalPoints=={} && request.resource.data.completedAt==null && request.resource.data.approvedBy==null;
-   allow delete: if member() && resource.data.level==3 && stepEditable(m(resource.data.parentId));
+   allow update: if member() && ((resource.data.level == 1 ? phaseUpdate() : (scheduleUpdate() || assignmentUpdate() || missionUpdate(id))) || structureUpdate() || removedDependenciesOnly());
+   allow delete: if member();
   }
   match /taskAssignments/{id} {
    allow read: if member();
    allow create, update: if member() && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role!='ADMIN' && request.resource.data.keys().hasOnly(['missionId','userId','isPrimary','assignedAt']) && id==request.resource.data.missionId+'_'+request.resource.data.userId && request.resource.data.userId in ma(request.resource.data.missionId).assigneeIds && request.resource.data.isPrimary==(ma(request.resource.data.missionId).primaryId==request.resource.data.userId);
-   allow delete: if member() && !(resource.data.userId in ma(resource.data.missionId).assigneeIds);
+   allow delete: if member() && (!existsAfter(/databases/$(database)/documents/wbsItems/$(resource.data.missionId)) || !(resource.data.userId in ma(resource.data.missionId).assigneeIds));
   }
   match /taskDependencies/{id} {
    allow read: if member();
    allow create, update: if owner() && request.resource.data.keys().hasOnly(['missionId','dependsOnId']) && id==request.resource.data.missionId+'_'+request.resource.data.dependsOnId && request.resource.data.dependsOnId in ma(request.resource.data.missionId).dependencyIds;
-   allow delete: if owner() && !(resource.data.dependsOnId in ma(resource.data.missionId).dependencyIds);
+   allow delete: if member() && (!existsAfter(/databases/$(database)/documents/wbsItems/$(resource.data.missionId)) || !(resource.data.dependsOnId in ma(resource.data.missionId).dependencyIds));
   }
   match /taskApplications/{id} { allow read, write: if false; }
   function attachmentAt(files,n) { return files.size()<=n || (files[n].keys().hasOnly(['name','url','path']) && nonEmpty(files[n].name) && url(files[n].url) && files[n].path is string && (files[n].url!='' || files[n].path.matches('attachments/[^/]+/[^/]+/[^/]+'))); }
@@ -166,10 +159,44 @@ service cloud.firestore {
    let parent=ma(d.missionId);
    return d.keys().hasOnly(['missionId','userId','points','awardedAt','approvedBy']) && id==d.missionId+'_'+d.userId && validInt(d.points) && d.approvedBy==request.auth.uid && parent.status=='COMPLETED' && d.userId in parent.assigneeIds && d.points==parent.finalPoints[d.userId] && d.awardedAt==parent.completedAt;
   }
+  function awarder() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['LEADER','OWNER','ADMIN']; }
+  function weeklyAward(id, d) {
+   return d.keys().hasOnly(['missionId','userId','points','awardedAt','approvedBy','source','weekStart','note'])
+    && d.source == 'weekly' && d.missionId == ''
+    && d.weekStart is string && d.weekStart.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+    && id == 'weekly_' + d.userId + '_' + d.weekStart
+    && validInt(d.points) && d.points <= 1000000
+    && d.note is string && d.note.size() <= 2000
+    && d.awardedAt is string
+    && d.approvedBy == request.auth.uid && d.userId != request.auth.uid
+    && get(/databases/$(database)/documents/users/$(d.userId)).data.active == true
+    && get(/databases/$(database)/documents/users/$(d.userId)).data.role in ['TEAM','LEADER','OWNER'];
+  }
   match /pointAwards/{id} {
    allow read: if member();
-   allow create: if owner() && awardValid(id);
-   allow update,delete: if false;
+   allow create: if (owner() && awardValid(id)) || (awarder() && weeklyAward(id, request.resource.data));
+   allow update: if awarder() && resource.data.get('source', '') == 'weekly' && weeklyAward(id, request.resource.data)
+    && request.resource.data.awardedAt == resource.data.awardedAt
+    && request.resource.data.userId == resource.data.userId
+    && request.resource.data.weekStart == resource.data.weekStart;
+   allow delete: if false;
+  }
+  match /monthlySettings/{id} {
+   allow read: if owner();
+   allow create, update: if owner() && id.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+    && request.resource.data.keys().hasOnly(['cap']) && validInt(request.resource.data.cap);
+   allow delete: if false;
+  }
+  match /memberMonthSettings/{id} {
+   allow read: if owner();
+   allow create, update: if owner()
+    && request.resource.data.keys().hasOnly(['userId','month','capOverride','extra'])
+    && request.resource.data.month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
+    && id == request.resource.data.userId + '_' + request.resource.data.month
+    && validInt(request.resource.data.extra)
+    && (request.resource.data.capOverride == null || validInt(request.resource.data.capOverride))
+    && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role != 'ADMIN';
+   allow delete: if owner();
   }
   function travelRoute(d) {
    return nonEmpty(d.departure) && d.departure.size() <= 200 && nonEmpty(d.arrival) && d.arrival.size() <= 200
@@ -249,7 +276,8 @@ service cloud.firestore {
     && d.roleAtSave == get(/databases/$(database)/documents/users/$(d.userId)).data.role
     && d.updatedBy == request.auth.uid && d.updatedAt is string && d.updatedAt.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T.*Z')
     && validInt(d.revision) && d.revision > 0
-    && c.keys().hasOnly(['points','rawVariable','variable','workAmount','total'])
+    && c.keys().hasOnly(['points','earned','carriedIn','carryOut','rawVariable','variable','workAmount','total'])
+    && (!('carryOut' in c) || (validInt(c.earned) && validInt(c.carriedIn) && validInt(c.carryOut) && c.points == c.earned + c.carriedIn && c.carryOut == c.points - c.variable && d.pointRate == 1))
     && c.points is int && c.points >= 0 && c.rawVariable == c.points * d.pointRate && c.rawVariable <= 9007199254740991
     && c.variable == (c.rawVariable < d.variableCap ? c.rawVariable : d.variableCap)
     && c.workAmount == (d.amountMode == 'manual' && d.manualAmount != null ? d.manualAmount : c.variable)
@@ -302,7 +330,7 @@ service cloud.firestore {
   }
   match /activityLogs/{id} {
    allow read: if member();
-   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['開始日を更新','担当者を変更','中工程を保存','大工程名を更新','参考小工程を更新','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
+   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','月の上限を保存','個人別の月設定を保存','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
    allow update,delete: if false;
   }
   match /{document=**} { allow read,write: if false; }

@@ -9,7 +9,7 @@ test('WBS and MID CSV download includes expected data and preserves scope', asyn
   expect(wbs.suggestedFilename()).toMatch(/^SensingWorks-WBS-.*\.csv$/);
   const contents = await readFile((await wbs.path())!, 'utf8');
   expect(contents.charCodeAt(0)).toBe(0xfeff);
-  expect(contents).toContain('"小工程","2.2.2"');
+  expect(contents).toContain('"中工程","2.2"');
   expect(contents).toContain('青木 海斗');
   expect(contents).not.toContain('報酬');
   await page.goto('/availability');

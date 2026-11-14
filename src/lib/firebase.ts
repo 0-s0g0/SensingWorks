@@ -102,6 +102,8 @@ export function subscribeWorkspace(
         'paymentStatements' as const,
         'paymentRevisions' as const,
         'aiFeeSettings' as const,
+        'monthlySettings' as const,
+        'memberMonthSettings' as const,
       ]
     : [...collections];
   keys.push('travelClaims', 'travelTemplates', 'travelDeclarations');
@@ -115,7 +117,16 @@ export function subscribeWorkspace(
           : collection(db!, key);
     return onSnapshot(
       target,
-      (s) => update(key, s.docs.map((d) => ({ ...d.data(), id: d.id })) as State[typeof key]),
+      (s) =>
+        update(
+          key,
+          s.docs
+            .map((d) => ({ ...d.data(), id: d.id }))
+            // 廃止した小工程（level 3）の既存データは表示しない。
+            .filter(
+              (d) => key !== 'wbsItems' || (d as { level?: number }).level !== 3,
+            ) as State[typeof key],
+        ),
       (e) => error(e.message),
     );
   });
@@ -231,9 +242,7 @@ export async function initializeProject(database = db) {
       const target = doc(database, 'wbsItems', m.id);
       // Each mission group is atomic; a retry preserves all existing work.
       if ((await tx.get(target)).exists()) return;
-      [m, ...s.wbsItems.filter((w) => w.parentId === m.id)].forEach((w) =>
-        tx.set(doc(database, 'wbsItems', w.id), dataOf(w)),
-      );
+      tx.set(doc(database, 'wbsItems', m.id), dataOf(m));
       s.taskDependencies
         .filter((d) => d.missionId === m.id)
         .forEach((d) => tx.set(doc(database, 'taskDependencies', d.id), dataOf(d)));

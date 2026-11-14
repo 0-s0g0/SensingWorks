@@ -1,7 +1,7 @@
 'use client';
+import { WbsStructureEditor } from './wbs-structure-editor';
 import { canManage } from '@/lib/domain';
 import { isParticipant } from '@/lib/domain';
-import { SubtaskEditButton } from './subtask-edit-button';
 import { useState } from 'react';
 import { useStore } from '@/lib/store';
 import {
@@ -14,7 +14,6 @@ import {
   validateAllocation,
   yen,
   uid,
-  progressOf,
 } from '@/lib/domain';
 import { uploadAttachment, downloadAttachment, emulatorMode } from '@/lib/firebase';
 import { Button } from './ui/button';
@@ -49,130 +48,21 @@ export function People({ item, shares }: { item: WbsItem; shares?: Record<string
     </div>
   );
 }
-function SubtaskSection({
-  missionId,
-  involved,
-  setMessage,
-}: {
-  missionId: string;
-  involved: boolean;
-  setMessage: (msg: string) => void;
-}) {
-  const { state, user, act, busy } = useStore();
-  const [newSubtask, setNewSubtask] = useState('');
-  const mission = state.wbsItems.find((x) => x.id === missionId);
-  const subtasks = state.wbsItems
-    .filter((x) => x.parentId === missionId)
-    .sort((a, b) => a.order - b.order);
-  const canEdit =
-    canManage(user) ||
-    (involved && mission && effectiveStatus(mission, state.wbsItems) !== 'LOCKED');
-
-  const addSubtask = async () => {
-    if (!newSubtask.trim() || !mission) return;
-    try {
-      await act({ type: 'subtask', payload: { operation: 'add', missionId, title: newSubtask } });
-      setNewSubtask('');
-      setMessage('小工程を追加しました。');
-    } catch (e) {
-      setMessage((e as Error).message);
-    }
-  };
-
-  const removeSubtask = async (subtaskId: string) => {
-    if (!mission) return;
-    try {
-      await act({ type: 'subtask', payload: { operation: 'delete', id: subtaskId } });
-      setMessage('小工程を削除しました。');
-    } catch (e) {
-      setMessage((e as Error).message);
-    }
-  };
-
-  return (
-    <section className="detail-section">
-      <h3>小工程</h3>
-      {subtasks.map((c) => (
-        <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <label className="checklist" style={{ flex: 1 }}>
-            <input
-              type="checkbox"
-              checked={c.status === 'COMPLETED'}
-              disabled={busy || !canEdit}
-              onChange={async (e) => {
-                try {
-                  await act({
-                    type: 'subtask',
-                    payload: { id: c.id, status: e.target.checked ? 'COMPLETED' : 'OPEN' },
-                  });
-                } catch (e) {
-                  setMessage((e as Error).message);
-                }
-              }}
-            />
-            {c.title}
-          </label>
-          {canEdit && <SubtaskEditButton item={c} />}
-          {canEdit && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => removeSubtask(c.id)}
-            >
-              削除
-            </Button>
-          )}
-        </div>
-      ))}
-      <Progress
-        value={
-          (progressOf(state, mission!).done / Math.max(1, progressOf(state, mission!).total)) * 100
-        }
-      />
-      {canEdit && (
-        <div style={{ marginTop: '12px', display: 'flex', gap: '8px' }}>
-          <input
-            type="text"
-            placeholder="新しい小工程を追加..."
-            value={newSubtask}
-            disabled={busy || subtasks.length >= 30}
-            onChange={(e) => setNewSubtask(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                addSubtask();
-              }
-            }}
-            style={{ flex: 1 }}
-          />
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy || !newSubtask.trim() || subtasks.length >= 30}
-            onClick={addSubtask}
-          >
-            追加
-          </Button>
-        </div>
-      )}
-    </section>
-  );
-}
 export function MissionPanel({ id, close }: { id: string; close: () => void }) {
   const { state, user, act, busy } = useStore(),
     m = state.wbsItems.find((x) => x.id === id),
-    [mode, setMode] = useState(id === 'new' ? 'edit' : 'detail'),
+    [mode, setMode] = useState(id === 'new' ? 'structure' : 'detail'),
     [message, setMessage] = useState('');
-  if ((!m && id !== 'new') || (id === 'new' && !canManage(user))) return null;
+  if (!m && id !== 'new') return null;
   const report = state.completionReports.find((r) => r.missionId === id);
   const reward = canManage(user) ? state.rewardPrivate.find((r) => r.id === id) : undefined;
   const involved = !!m?.assigneeIds.includes(user.id);
   return (
     <Modal title={m ? `${m.wbsCode} ${m.title}` : '中工程を追加'} close={close}>
       <Notice text={message} />
-      {mode === 'edit' ? (
+      {mode === 'structure' ? (
+        <WbsStructureEditor item={m} level={2} close={close} />
+      ) : mode === 'edit' ? (
         <MissionEditor
           item={m}
           done={() => {
@@ -214,13 +104,15 @@ export function MissionPanel({ id, close }: { id: string; close: () => void }) {
                   {report ? '終了報告を編集' : '終了報告を作成'}
                 </Button>
               )}
-              {(canManage(user) || (involved && !['COMPLETED'].includes(m.status))) && (
+              <Button variant="outline" onClick={() => setMode('structure')}>
+                中工程を編集
+              </Button>
+              {canManage(user) && (
                 <Button variant="outline" onClick={() => setMode('edit')}>
-                  中工程を編集
+                  担当・条件・内部報酬の設定
                 </Button>
               )}
             </div>
-            <SubtaskSection missionId={id} involved={involved} setMessage={setMessage} />
             <section className="detail-section">
               <h3>終了報告</h3>
               {report ? (
@@ -531,7 +423,7 @@ function AllocationInputs({
 }
 function ReviewEditor({ item, report }: { item: WbsItem; report: CompletionReport }) {
   const { state, act, busy } = useStore(),
-    reward = state.rewardPrivate.find((r) => r.id === item.id);
+    reward = state.rewardPrivate.find((r) => r.id === item.id) ?? { totalAmount: 0 };
   const [points, setPoints] = useState(
       distribute(item.pointValue, item.assigneeIds, report.contributionShares),
     ),
@@ -540,7 +432,7 @@ function ReviewEditor({ item, report }: { item: WbsItem; report: CompletionRepor
     ),
     [comment, setComment] = useState(''),
     [message, setMessage] = useState('');
-  if (!reward) return <Notice text="内部報酬情報の取得を待っています。" />;
+
   const valid =
     Object.values(points).every(Number.isInteger) &&
     Object.values(points).reduce((a, b) => a + b, 0) === item.pointValue &&
@@ -605,15 +497,6 @@ function MissionEditor({ item, done }: { item?: WbsItem; done: () => void }) {
     parents = state.wbsItems.filter((x) => x.level === 1);
   const [selected, setSelected] = useState(item?.assigneeIds ?? []),
     [deps, setDeps] = useState(item?.dependencyIds ?? []),
-    [checklist, setChecklist] = useState(
-      item
-        ? state.wbsItems
-            .filter((c) => c.parentId === item.id)
-            .sort((a, b) => a.order - b.order)
-            .map((c) => c.title)
-        : [],
-    ),
-    [newSubtask, setNewSubtask] = useState(''),
     [message, setMessage] = useState('');
   const reward = state.rewardPrivate.find((r) => r.id === item?.id);
   const isOwner = canManage(user);
@@ -671,7 +554,6 @@ function MissionEditor({ item, done }: { item?: WbsItem; done: () => void }) {
             type: 'mission',
             payload: {
               item: m,
-              checklist: isTeamEdit ? [] : checklist,
               totalAmount: isTeamEdit ? 0 : Number(f.get('totalAmount')),
             },
           });
@@ -819,61 +701,6 @@ function MissionEditor({ item, done }: { item?: WbsItem; done: () => void }) {
             <input name="autoUnlock" type="checkbox" defaultChecked={item?.autoUnlock ?? true} />
             前提完了後に自動でロックを解除
           </label>
-          <fieldset>
-            <legend>小工程（最大30件）</legend>
-            {checklist.map((title, i) => (
-              <div key={i} style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) =>
-                    setChecklist(checklist.map((t, j) => (j === i ? e.target.value : t)))
-                  }
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setChecklist(checklist.filter((_, j) => j !== i))}
-                >
-                  削除
-                </Button>
-              </div>
-            ))}
-            <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-              <input
-                type="text"
-                placeholder="新しい小工程を追加..."
-                value={newSubtask}
-                disabled={checklist.length >= 30}
-                onChange={(e) => setNewSubtask(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (newSubtask.trim()) {
-                      setChecklist([...checklist, newSubtask.trim()]);
-                      setNewSubtask('');
-                    }
-                  }
-                }}
-                style={{ flex: 1 }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                disabled={!newSubtask.trim() || checklist.length >= 30}
-                onClick={() => {
-                  if (newSubtask.trim()) {
-                    setChecklist([...checklist, newSubtask.trim()]);
-                    setNewSubtask('');
-                  }
-                }}
-              >
-                追加
-              </Button>
-            </div>
-          </fieldset>
         </>
       )}
       <Button disabled={busy || (!isTeamEdit && !parents.length)}>

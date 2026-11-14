@@ -5,7 +5,9 @@ import { useState } from 'react';
 import { endOfMonth, startOfMonth } from 'date-fns';
 import { useStore } from '@/lib/store';
 import { isParticipant, yen } from '@/lib/domain';
+import { wholeMonth } from '@/lib/points';
 import {
+  applyMonthlyRules,
   calculatePayment,
   defaultAmountMode,
   hasManualAmount,
@@ -72,7 +74,7 @@ function PaymentEditor({ userId, month }: { userId: string; month?: string }) {
             periodEnd: end,
             aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
             travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
-            pointRate: 0,
+            pointRate: 1,
             variableCap: 0,
             amountMode: defaultAmountMode(state.users.find((u) => u.id === userId)!.role),
             manualAmount: null,
@@ -131,9 +133,14 @@ function PaymentForm({
   const [working, setWorking] = useState(false);
   let result: ReturnType<typeof calculatePayment> | undefined;
   let error = '';
+  const month = wholeMonth(item.periodStart, item.periodEnd);
   try {
+    if (!month)
+      throw Error(
+        '対象期間は月初から月末までの1か月で指定してください（点数の上限と繰り越しは月単位です）。',
+      );
     if (isLeader && !hasManualAmount(item)) throw Error('LEADERの定額作業報酬を入力してください。');
-    result = calculatePayment(item, state.pointAwards);
+    result = calculatePayment(item, state.pointAwards, state);
   } catch (e) {
     error = (e as Error).message;
   }
@@ -147,7 +154,7 @@ function PaymentForm({
         ? await (
             await import('@/lib/payment-docx')
           ).paymentDocx(
-            { ...item, calculation: calculatePayment(item, state.pointAwards) },
+            { ...item, calculation: calculatePayment(item, state.pointAwards, state) },
             name,
             outputDate,
             state.pointAwards,
@@ -252,8 +259,6 @@ function PaymentForm({
           [
             ['aiFee', 'AI利用料（定額・円）'],
             ['travelCost', '交通費（円）'],
-            ['pointRate', 'ポイント単価（円 / pt）'],
-            ['variableCap', '変動費の上限（円）'],
           ] as const
         ).map(([key, label]) => (
           <Field key={key} label={label}>
@@ -314,24 +319,31 @@ function PaymentForm({
       </Button>
       <p>反映ボタンで交通費欄を置き換えます。交通費の承認後は再度反映し、明細を保存してください。</p>
       <p>
-        変動費 ＝ 対象期間の承認済みポイント × 単価（上限まで）。上限0円の場合、変動費は0円です。
+        1pt＝1円です。作業報酬（ポイント計算）＝ 前月からの繰り越し ＋ 当月に獲得した点数 を、
+        その月の上限まで支払い、超えた分は翌月に繰り越します。上限は管理画面の月の設定で決めます。
       </p>
       {result && (
         <div aria-label="支払明細プレビュー">
-          <p>承認済みポイント：{result.points} pt（日本時間・開始日と終了日を含む）</p>
           <p>
-            ポイント計算額：{yen(result.rawVariable)} → 上限適用後 {yen(result.variable)}
+            前月からの繰り越し {result.carriedIn ?? 0} pt ＋ 当月の獲得 {result.earned ?? 0} pt ＝{' '}
+            {result.points} pt
+          </p>
+          <p>
+            この月の上限 {yen(applyMonthlyRules(item, state).variableCap)} → ポイント計算額{' '}
+            {yen(result.variable)}（翌月へ繰り越し {result.carryOut ?? 0} pt）
           </p>
           <p>
             採用する作業報酬：{yen(result.workAmount)}（
             {hasManualAmount(item) ? '手動設定' : 'ポイント計算'}）
           </p>
-          {initial.calculation && initial.calculation.points !== result.points && (
-            <p>
-              保存時点は{initial.calculation.points} ptです。再保存すると現在の{result.points}{' '}
-              ptで明細を更新します。
-            </p>
-          )}
+          {initial.calculation &&
+            (initial.calculation.earned ?? initial.calculation.points) !==
+              (result.earned ?? result.points) && (
+              <p>
+                保存時点の獲得は{initial.calculation.earned ?? initial.calculation.points} ptです。
+                再保存すると現在の{result.earned ?? result.points} ptで明細を更新します。
+              </p>
+            )}
           <p>
             <strong>支払合計：{yen(result.total)}</strong>
           </p>

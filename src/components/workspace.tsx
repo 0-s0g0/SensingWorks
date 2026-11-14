@@ -34,7 +34,6 @@ import {
   earnedPoints,
   missionsOf,
   phaseName,
-  progressOf,
   effectiveStatus,
   weekOf,
   inWeek,
@@ -287,10 +286,9 @@ function MissionTable({ items, onOpen }: { items: WbsItem[]; onOpen?: (id: strin
         <span>状態</span>
         <span>ポイント</span>
         <span>担当</span>
-        <span>期限 / 小工程</span>
+        <span>期限</span>
       </div>
       {items.map((m) => {
-        const p = progressOf(state, m);
         return (
           <div className="work-row" key={m.id}>
             <div>
@@ -310,13 +308,7 @@ function MissionTable({ items, onOpen }: { items: WbsItem[]; onOpen?: (id: strin
             <Badge status={effectiveStatus(m, state.wbsItems)} />
             <strong className="point-value">{m.pointValue}pt</strong>
             <People item={m} />
-            <div>
-              {m.deadline}
-              <p>
-                小工程 {p.done} / {p.total}
-              </p>
-              <Progress value={(p.done / Math.max(1, p.total)) * 100} />
-            </div>
+            <div>{m.deadline}</div>
           </div>
         );
       })}
@@ -504,6 +496,7 @@ function ReportsPage() {
           )}
         </section>
         <aside className="panel detail-section">
+          <WeeklyAward key={`${week}-${person}`} week={week} person={person} />
           <h2>今週の記録</h2>
           <h3>完了した担当ミッション</h3>
           {done.length ? (
@@ -532,6 +525,77 @@ function ReportsPage() {
         </aside>
       </div>
     </>
+  );
+}
+function WeeklyAward({ week, person }: { week: string; person: string }) {
+  const { state, user, act, busy } = useStore();
+  const award = state.pointAwards.find((a) => a.id === `weekly_${person}_${week}`);
+  const canAward = (user.role === 'LEADER' || canManage(user)) && person !== user.id;
+  const [points, setPoints] = useState(award?.points ?? 0);
+  const [note, setNote] = useState(award?.note ?? '');
+  const [message, setMessage] = useState('');
+  const name = state.users.find((u) => u.id === person)?.name ?? '';
+  if (!canAward)
+    return (
+      <>
+        <h2>この週の点数</h2>
+        <p>
+          {award ? (
+            <>
+              <strong>{award.points} pt</strong>
+              {award.note && <span className="prewrap"> · {award.note}</span>}
+            </>
+          ) : (
+            'まだ付けられていません。'
+          )}
+        </p>
+      </>
+    );
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        try {
+          await act({
+            type: 'weeklyAward',
+            payload: { userId: person, weekStart: week, points, note },
+          });
+          setMessage('保存しました。');
+        } catch (error) {
+          setMessage((error as Error).message);
+        }
+      }}
+    >
+      <h2>{name}のこの週の点数</h2>
+      <Field label="点数（1pt＝1円）">
+        <input
+          aria-label="この週の点数"
+          type="number"
+          min={0}
+          max={1000000}
+          step={1}
+          required
+          value={Number.isNaN(points) ? '' : points}
+          onChange={(e) => setPoints(e.target.valueAsNumber)}
+        />
+      </Field>
+      <Field label="成果物・判断の理由">
+        <textarea
+          aria-label="成果物・判断の理由"
+          maxLength={2000}
+          value={note}
+          placeholder="例：CSI取得の手順書と計測結果を提出。再現性を確認できた"
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </Field>
+      <Button type="submit" disabled={busy}>
+        点数を保存
+      </Button>
+      <p className="help-text">
+        点数とコメントは全メンバーに表示されます。月の上限を超えた分は翌月に繰り越します。
+      </p>
+      <Notice text={message} />
+    </form>
   );
 }
 function WeeklyEditor({ week, report }: { week: string; report?: WeeklyReport }) {
@@ -688,9 +752,16 @@ function ProfilePage() {
             const m = state.wbsItems.find((m) => m.id === a.missionId);
             return (
               <div className="award-row" key={a.id}>
-                <Link href={`/wbs/#${a.missionId}`}>
-                  {m?.wbsCode} {m?.title}
-                </Link>
+                {a.source === 'weekly' ? (
+                  <span>
+                    週次の点数（{a.weekStart}の週）
+                    {a.note ? ` · ${a.note}` : ''}
+                  </span>
+                ) : (
+                  <Link href={`/wbs/#${a.missionId}`}>
+                    {m?.wbsCode} {m?.title}
+                  </Link>
+                )}
                 <strong>{a.points}pt</strong>
                 <span>{format(a.awardedAt, 'yyyy/MM/dd')}</span>
               </div>
@@ -872,7 +943,7 @@ function AdminPage() {
         {missionsOf(state).length < 57 && (
           <AccordionCard title="プロジェクトの初期設定">
             <p>
-              9大工程・57中工程・211小工程の添付WBSを登録します。既存の工程は保持し、未登録分のみ追加します。開始日・期限・担当は未設定、内部報酬は未確定の0円で登録します。
+              9大工程・57中工程の添付WBSを登録します。既存の工程は保持し、未登録分のみ追加します。開始日・期限・担当は未設定、内部報酬は未確定の0円で登録します。
             </p>
             <Button
               disabled={busy || demo}

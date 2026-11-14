@@ -5,6 +5,13 @@ import {
   type PaymentStatement,
   type PaymentRevision,
 } from './payment';
+import {
+  memberMonthId,
+  validMonth,
+  wholeMonth,
+  type MemberMonthSetting,
+  type MonthlySetting,
+} from './points';
 import { addDays, startOfWeek } from 'date-fns';
 import { format, jstDate } from './time';
 export type Status =
@@ -41,7 +48,7 @@ export type WbsItem = {
   projectId: string;
   parentId: string | null;
   wbsCode: string;
-  level: 1 | 2 | 3;
+  level: 1 | 2;
   title: string;
   description: string;
   pointValue: number;
@@ -95,7 +102,12 @@ export type PointAward = {
   userId: string;
   points: number;
   awardedAt: string;
+  /** 付与した人。週次の点数では、最後に点数を付けた人です。 */
   approvedBy: string;
+  /** 週次の点数（LEADER等が成果物を見て付けたもの）は 'weekly'。以前の中工程の点数は未設定です。 */
+  source?: 'weekly';
+  weekStart?: string;
+  note?: string;
 };
 export type RewardPrivate = {
   id: string;
@@ -140,6 +152,8 @@ export type State = {
   paymentStatements: PaymentStatement[];
   paymentRevisions: PaymentRevision[];
   aiFeeSettings: { id: string; monthlyFee: number }[];
+  monthlySettings: MonthlySetting[];
+  memberMonthSettings: MemberMonthSetting[];
   travelClaims: TravelClaim[];
   travelDeclarations: { id: string; userId: string; month: string; status: 'NONE' | 'CANCELLED' }[];
   travelTemplates: TravelTemplate[];
@@ -151,7 +165,7 @@ export type Action = {
     | 'assignment'
     | 'mission'
     | 'phase'
-    | 'subtask'
+    | 'wbsStructure'
     | 'start'
     | 'completion'
     | 'review'
@@ -159,6 +173,9 @@ export type Action = {
     | 'availability'
     | 'paid'
     | 'aiFeeSetting'
+    | 'weeklyAward'
+    | 'monthSetting'
+    | 'memberMonthSetting'
     | 'userNumber'
     | 'payment'
     | 'travelDeclaration'
@@ -175,12 +192,6 @@ export const statusLabels: Record<Status, string> = {
   REPORT_SUBMITTED: '終了報告済',
   REVIEW: 'レビュー中',
   REVISION: '修正依頼',
-  COMPLETED: '完了',
-  ON_HOLD: '保留',
-};
-export const referenceLabels = {
-  OPEN: '未着手',
-  IN_PROGRESS: '対応中',
   COMPLETED: '完了',
   ON_HOLD: '保留',
 };
@@ -218,6 +229,8 @@ export const emptyState = (): State => ({
   aiFeeSettings: [],
   travelClaims: [],
   travelDeclarations: [],
+  monthlySettings: [],
+  memberMonthSettings: [],
   travelTemplates: [],
   activityLogs: [],
 });
@@ -237,10 +250,6 @@ export const phaseName = (s: State, m: WbsItem) =>
   s.wbsItems.find((p) => p.id === m.parentId)?.title ?? '—';
 export const earnedPoints = (s: State, id: string) =>
   s.pointAwards.filter((a) => a.userId === id).reduce((n, a) => n + a.points, 0);
-export const progressOf = (s: State, m: WbsItem) => {
-  const children = s.wbsItems.filter((c) => c.parentId === m.id);
-  return { done: children.filter((c) => c.status === 'COMPLETED').length, total: children.length };
-};
 export function integer(value: unknown, label: string, min = 0) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > 100000000)
     throw Error(`${label}は${min}以上の整数で入力してください。`);
@@ -394,6 +403,73 @@ export function transition(state: State, action: Action, actor: Profile): State 
       ];
       break;
     }
+    case 'weeklyAward': {
+      if (actor.role !== 'LEADER' && !canManage(actor))
+        throw Error('LEADERまたは管理者のみ点数を付けられます。');
+      const userId = String(p.userId ?? ''),
+        weekStart = String(p.weekStart ?? ''),
+        note = String(p.note ?? '').trim();
+      const person = s.users.find((u) => u.id === userId && isParticipant(u) && u.active);
+      if (!person) throw Error('対象者が見つかりません。');
+      if (userId === actor.id) throw Error('自分自身には点数を付けられません。');
+      if (
+        !validPaymentDate(weekStart) ||
+        weekOf(new Date(`${weekStart}T12:00:00+09:00`)) !== weekStart
+      )
+        throw Error('週の開始日（月曜日）を確認してください。');
+      integer(p.points, '点数');
+      if ((p.points as number) > 1000000) throw Error('点数は1,000,000以下で入力してください。');
+      if (note.length > 2000) throw Error('コメントは2,000文字以内で入力してください。');
+      const id = `weekly_${userId}_${weekStart}`;
+      const old = s.pointAwards.find((a) => a.id === id);
+      const award = {
+        id,
+        missionId: '',
+        userId,
+        points: p.points as number,
+        awardedAt: old?.awardedAt ?? now,
+        approvedBy: actor.id,
+        source: 'weekly' as const,
+        weekStart,
+        note,
+      };
+      s.pointAwards = [...s.pointAwards.filter((a) => a.id !== id), award];
+      break;
+    }
+    case 'monthSetting': {
+      owner();
+      const month = String(p.month ?? '');
+      if (!validMonth(month)) throw Error('対象月を確認してください。');
+      integer(p.cap, '月の上限');
+      s.monthlySettings = [
+        ...s.monthlySettings.filter((x) => x.id !== month),
+        { id: month, cap: p.cap as number },
+      ];
+      break;
+    }
+    case 'memberMonthSetting': {
+      owner();
+      const userId = String(p.userId ?? ''),
+        month = String(p.month ?? '');
+      if (!validMonth(month)) throw Error('対象月を確認してください。');
+      if (!s.users.some((u) => u.id === userId && isParticipant(u)))
+        throw Error('対象者が見つかりません。');
+      const capOverride =
+        p.capOverride === null || p.capOverride === undefined ? null : p.capOverride;
+      if (capOverride !== null) integer(capOverride, '個別の上限');
+      integer(p.extra, '上乗せ');
+      const id = memberMonthId(userId, month);
+      s.memberMonthSettings = s.memberMonthSettings.filter((x) => x.id !== id);
+      if (capOverride !== null || (p.extra as number) > 0)
+        s.memberMonthSettings.push({
+          id,
+          userId,
+          month,
+          capOverride: capOverride as number | null,
+          extra: p.extra as number,
+        });
+      break;
+    }
     case 'payment': {
       owner();
       const item = p.item as PaymentStatement;
@@ -407,6 +483,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
         actor.id,
         now,
         (previous?.revision ?? 0) + 1,
+        wholeMonth(item.periodStart, item.periodEnd) ? s : undefined,
       );
       const withoutId = ({ id: _id, ...data }: PaymentStatement) => data;
       s.paymentRevisions.push({
@@ -456,8 +533,79 @@ export function transition(state: State, action: Action, actor: Profile): State 
       );
       break;
     }
+    case 'wbsStructure': {
+      const existing = s.wbsItems.find((x) => x.id === p.id);
+      if (p.operation === 'delete') {
+        if (!existing) throw Error('工程が見つかりません。');
+        const removed = new Set([existing.id]);
+        for (let depth = 0; depth < 2; depth++)
+          s.wbsItems.forEach((x) => {
+            if (x.parentId && removed.has(x.parentId)) removed.add(x.id);
+          });
+        s.wbsItems = s.wbsItems
+          .filter((x) => !removed.has(x.id))
+          .map((x) => ({ ...x, dependencyIds: x.dependencyIds.filter((id) => !removed.has(id)) }));
+        s.taskAssignments = s.taskAssignments.filter((x) => !removed.has(x.missionId));
+        s.taskDependencies = s.taskDependencies.filter(
+          (x) => !removed.has(x.missionId) && !removed.has(x.dependsOnId),
+        );
+        // Keep approved awards, reports, and private payment history intact.
+        break;
+      }
+      if (!['create', 'update'].includes(String(p.operation))) throw Error('操作が不正です。');
+      if (p.operation === 'update' && !existing) throw Error('工程が見つかりません。');
+      if (p.operation === 'create' && existing) throw Error('工程がすでに存在します。');
+      const level = existing?.level ?? Number(p.level);
+      if (![1, 2].includes(level)) throw Error('工程の種類を確認してください。');
+      const title = String(p.title ?? '').trim();
+      const description = String(p.description ?? '');
+      const deadline = String(p.deadline ?? '');
+      const startDate = String(p.startDate ?? '');
+      if (!title || title.length > 20000 || description.length > 20000)
+        throw Error('工程名・説明は20,000文字以内で入力してください。');
+      if (deadline && !validPaymentDate(deadline)) throw Error('期限を確認してください。');
+      validateStartDate(startDate, deadline);
+      const pointValue = level === 2 ? Number(p.pointValue) : 0;
+      integer(pointValue, 'ポイント', level === 2 ? 1 : 0);
+      if (existing) {
+        Object.assign(existing, { title, description, deadline, startDate, pointValue });
+      } else {
+        const parent = s.wbsItems.find((x) => x.id === p.parentId);
+        if (level > 1 && (!parent || parent.level !== level - 1))
+          throw Error('親工程を選択してください。');
+        const parentId = level === 1 ? null : parent!.id;
+        const siblings = s.wbsItems.filter((x) => x.level === level && x.parentId === parentId);
+        const index =
+          Math.max(0, ...siblings.map((x) => Number(x.wbsCode.split('.').at(-1)) || 0)) + 1;
+        const wbsCode = level === 1 ? String(index) : `${parent!.wbsCode}.${index}`;
+        const order = level === 1 ? index * 1000 : parent!.order + index;
+        const id = String(p.id ?? '');
+        if (!id || id.includes('/')) throw Error('工程IDが不正です。');
+        s.wbsItems.push({
+          id,
+          projectId: 'wifi-poc',
+          parentId,
+          level: level as 1 | 2,
+          wbsCode,
+          order,
+          title,
+          description,
+          deadline,
+          startDate,
+          pointValue,
+          status: 'OPEN',
+          autoUnlock: true,
+          assigneeIds: [],
+          primaryId: null,
+          dependencyIds: [],
+          completedAt: null,
+          approvedBy: null,
+          finalPoints: {},
+        });
+      }
+      break;
+    }
     case 'phase': {
-      owner();
       const item = s.wbsItems.find((x) => x.id === p.id && x.level === 1);
       if (!item || !String(p.title ?? '').trim()) throw Error('大工程名を確認してください。');
       item.title = String(p.title).trim();
@@ -590,29 +738,6 @@ export function transition(state: State, action: Action, actor: Profile): State 
         m.completedAt = null;
         m.approvedBy = null;
         s.wbsItems = old ? s.wbsItems.map((x) => (x.id === m.id ? m : x)) : [...s.wbsItems, m];
-        const checklist = (p.checklist as string[]).map((t) => t.trim()).filter(Boolean);
-        if (checklist.length > 30) throw Error('参考小工程は30件までです。');
-        const children = s.wbsItems
-          .filter((x) => x.parentId === m.id)
-          .sort((a, b) => a.order - b.order);
-        s.wbsItems = s.wbsItems.filter((x) => x.parentId !== m.id);
-        checklist.forEach((title, i) =>
-          s.wbsItems.push({
-            ...m,
-            id: children[i]?.id ?? `${m.id}-step-${i + 1}`,
-            parentId: m.id,
-            level: 3,
-            wbsCode: `${m.wbsCode}.${i + 1}`,
-            title,
-            description: '',
-            pointValue: 0,
-            assigneeIds: [],
-            primaryId: null,
-            dependencyIds: [],
-            status: children[i]?.status ?? 'OPEN',
-            order: m.order + (i + 1) / 100,
-          }),
-        );
         s.taskAssignments = s.taskAssignments.filter((a) => a.missionId !== m.id);
         m.assigneeIds.forEach((userId) =>
           s.taskAssignments.push({
@@ -637,52 +762,6 @@ export function transition(state: State, action: Action, actor: Profile): State 
           approvedBy: null,
           paymentStatus: 'DRAFT',
         });
-      }
-      break;
-    }
-    case 'subtask': {
-      const c = s.wbsItems.find((x) => x.id === p.id && x.level === 3);
-      const m = s.wbsItems.find((x) => x.id === (c?.parentId ?? p.missionId) && x.level === 2);
-      if (!m || (!c && p.operation !== 'add')) throw Error('小工程が見つかりません。');
-      if (!canManage(actor)) {
-        assigned(m);
-        if (effectiveStatus(m, s.wbsItems) === 'LOCKED') throw Error('前提が未完了です。');
-      }
-      if (p.operation === 'delete') {
-        s.wbsItems = s.wbsItems.filter((x) => x.id !== c!.id);
-      } else if (p.operation === 'add') {
-        const children = s.wbsItems.filter((x) => x.parentId === m.id);
-        const title = String(p.title ?? '').trim();
-        if (!title || title.length > 20000) throw Error('小工程名を入力してください。');
-        if (children.length >= 30) throw Error('参考小工程は30件までです。');
-        const index =
-          Math.max(0, ...children.map((x) => Number(x.wbsCode.split('.').at(-1)) || 0)) + 1;
-        s.wbsItems.push({
-          ...m,
-          id: uid(),
-          level: 3,
-          parentId: m.id,
-          title,
-          description: '',
-          wbsCode: `${m.wbsCode}.${index}`,
-          order: m.order + index / 100,
-          pointValue: 0,
-          status: 'OPEN',
-          assigneeIds: [],
-          primaryId: null,
-          dependencyIds: [],
-          completedAt: null,
-          approvedBy: null,
-          finalPoints: {},
-        });
-      } else if (p.operation === 'rename') {
-        const title = String(p.title ?? '').trim();
-        if (!title || title.length > 20000) throw Error('小工程名を入力してください。');
-        c!.title = title;
-      } else {
-        if (!Object.keys(referenceLabels).includes(String(p.status)))
-          throw Error('状態が不正です。');
-        c!.status = p.status as Status;
       }
       break;
     }
@@ -734,7 +813,16 @@ export function transition(state: State, action: Action, actor: Profile): State 
       owner();
       const m = mission(),
         r = s.completionReports.find((x) => x.missionId === m.id),
-        reward = s.rewardPrivate.find((x) => x.id === m.id);
+        savedReward = s.rewardPrivate.find((x) => x.id === m.id);
+      const reward = savedReward ?? {
+        id: m.id,
+        missionId: m.id,
+        totalAmount: 0,
+        allocations: {},
+        approvedAt: null,
+        approvedBy: null,
+        paymentStatus: 'DRAFT' as const,
+      };
       if (!['REPORT_SUBMITTED', 'REVIEW'].includes(m.status) || !r || r.status !== 'SUBMITTED')
         throw Error('承認対象の終了報告がありません。');
       if (p.decision === 'begin') {
@@ -751,7 +839,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
         m.status = 'REVISION';
         break;
       }
-      if (p.decision !== 'approve' || !reward) throw Error('承認情報が不正です。');
+      if (p.decision !== 'approve') throw Error('承認情報が不正です。');
+      if (!savedReward) s.rewardPrivate.push(reward);
       const pointValues = p.points as Record<string, number>,
         amounts = p.amounts as Record<string, number>;
       validateAllocation(pointValues, m.assigneeIds, m.pointValue, '最終ポイント');
@@ -839,7 +928,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
       assignment: '担当者を変更',
       mission: '中工程を保存',
       phase: '大工程名を更新',
-      subtask: '参考小工程を更新',
+      wbsStructure: '工程を作成・編集・削除',
       start: '中工程を開始',
       completion: '終了報告を保存',
       review: '終了報告をレビュー',
@@ -848,6 +937,9 @@ export function transition(state: State, action: Action, actor: Profile): State 
       paid: '支払済みを記録',
       payment: '支払明細を保存',
       aiFeeSetting: '月額AI利用料を設定',
+      weeklyAward: '週次の点数を保存',
+      monthSetting: '月の上限を保存',
+      memberMonthSetting: '個人別の月設定を保存',
       userNumber: 'ユーザー番号を設定',
       travelClaim: '交通費申請を保存',
       travelReview: '交通費申請を審査',

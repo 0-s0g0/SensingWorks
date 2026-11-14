@@ -3,7 +3,6 @@ import { canManage } from '@/lib/domain';
 import { isParticipant } from '@/lib/domain';
 import { downloadCsv, wbsCsv } from '@/lib/csv';
 import { format } from '@/lib/time';
-import { SubtaskEditButton } from './subtask-edit-button';
 import { Fragment, useEffect, useState } from 'react';
 import {
   Download,
@@ -16,17 +15,11 @@ import {
   Pencil,
 } from 'lucide-react';
 import { useStore } from '@/lib/store';
-import {
-  effectiveStatus,
-  missionsOf,
-  progressOf,
-  statusLabels,
-  referenceLabels,
-  type WbsItem,
-} from '@/lib/domain';
+import { effectiveStatus, missionsOf, statusLabels, type WbsItem } from '@/lib/domain';
 import { Badge, Empty, Notice, PageHeading, Progress, Modal, Field } from './ui/primitives';
 import { Button } from './ui/button';
 import { AssigneePicker } from './assignee-picker';
+import { WbsStructureEditor } from './wbs-structure-editor';
 import { MissionPanel } from './mission-panel';
 export function WbsPage() {
   const { state, user, act, busy } = useStore(),
@@ -35,7 +28,7 @@ export function WbsPage() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set()),
     [selected, setSelected] = useState<string | null>(null),
     [scheduleEdit, setScheduleEdit] = useState<WbsItem | null>(null),
-    [phaseEdit, setPhaseEdit] = useState<WbsItem | null>(null),
+    [phaseEdit, setPhaseEdit] = useState<WbsItem | 'new' | null>(null),
     [message, setMessage] = useState('');
   const [filters, setFilters] = useState({
     search: '',
@@ -59,10 +52,6 @@ export function WbsPage() {
     window.history.replaceState(null, '', window.location.pathname);
   };
   const allIds = [...phases, ...missions].map((x) => x.id);
-  const children = (id: string) =>
-    state.wbsItems
-      .filter((c) => c.parentId === id && c.level === 3)
-      .sort((a, b) => a.order - b.order);
   const toggle = (id: string) =>
     setExpanded((old) => {
       const next = new Set(old);
@@ -85,7 +74,7 @@ export function WbsPage() {
         all,
         visible: all.filter(
           (m) =>
-            (!query || matches(phase) || matches(m) || children(m.id).some(matches)) &&
+            (!query || matches(phase) || matches(m)) &&
             (!filters.status || effectiveStatus(m, state.wbsItems) === filters.status) &&
             (!filters.points || m.pointValue === Number(filters.points)) &&
             (!filters.assignee ||
@@ -121,12 +110,14 @@ export function WbsPage() {
               <Download size={16} />
               全WBSをCSV出力
             </Button>
-            {canManage(user) && (
-              <Button onClick={() => open('new')} disabled={!phases.length}>
-                <Plus size={16} />
-                中工程を追加
-              </Button>
-            )}
+            <Button variant="outline" onClick={() => setPhaseEdit('new')}>
+              <Plus size={16} />
+              大工程を追加
+            </Button>
+            <Button onClick={() => open('new')} disabled={!phases.length}>
+              <Plus size={16} />
+              中工程を追加
+            </Button>
           </div>
         }
       />
@@ -239,20 +230,13 @@ export function WbsPage() {
       ) : (
         <div className="panel wbs-tree" role="table" aria-label="プロジェクトWBS">
           <div className="wbs-grid wbs-columns" role="row">
-            {[
-              'WBS',
-              '工程名',
-              'ポイント',
-              'ステータス',
-              '担当',
-              '前提',
-              '進捗',
-              '開始日 / 期限',
-            ].map((c) => (
-              <div role="columnheader" key={c}>
-                {c}
-              </div>
-            ))}
+            {['WBS', '工程名', 'ポイント', 'ステータス', '担当', '前提', '開始日 / 期限'].map(
+              (c) => (
+                <div role="columnheader" key={c}>
+                  {c}
+                </div>
+              ),
+            )}
           </div>
           {groups.map(({ phase, all, visible }) => {
             const done = all.filter((m) => m.status === 'COMPLETED').length,
@@ -274,7 +258,7 @@ export function WbsPage() {
                       <span>{phase.wbsCode}.</span>
                       <strong>{phase.title}</strong>
                     </button>
-                    {canManage(user) && (
+                    {
                       <button
                         className="icon-button"
                         aria-label={`${phase.wbsCode} 大工程名を編集`}
@@ -282,7 +266,7 @@ export function WbsPage() {
                       >
                         <Pencil size={14} />
                       </button>
-                    )}
+                    }
                   </div>
                   <div role="cell" className="wbs-phase-progress">
                     <span>
@@ -294,11 +278,7 @@ export function WbsPage() {
                 </div>
                 {expanded.has(phase.id) &&
                   visible.map((m) => {
-                    const steps = children(m.id),
-                      progress = progressOf(state, m),
-                      status = effectiveStatus(m, state.wbsItems),
-                      editable =
-                        canManage(user) || (m.assigneeIds.includes(user.id) && status !== 'LOCKED');
+                    const status = effectiveStatus(m, state.wbsItems);
                     return (
                       <Fragment key={m.id}>
                         <div
@@ -307,18 +287,6 @@ export function WbsPage() {
                           data-testid={`mission-${m.wbsCode}`}
                         >
                           <div role="cell" className="wbs-number">
-                            <button
-                              disabled={!steps.length}
-                              aria-expanded={expanded.has(m.id)}
-                              aria-label={`${m.wbsCode} 小工程を開閉`}
-                              onClick={() => toggle(m.id)}
-                            >
-                              {expanded.has(m.id) ? (
-                                <ChevronDown size={16} />
-                              ) : (
-                                <ChevronRight size={16} />
-                              )}
-                            </button>
                             {m.wbsCode}
                           </div>
                           <div role="cell" className="wbs-title">
@@ -349,12 +317,6 @@ export function WbsPage() {
                                 })
                               : '—'}
                           </div>
-                          <div role="cell" data-label="進捗">
-                            小工程 {progress.done} / {progress.total}
-                            {progress.total > 0 && (
-                              <Progress value={(progress.done / progress.total) * 100} />
-                            )}
-                          </div>
                           <div role="cell" data-label="開始日 / 期限">
                             <div title="開始日">
                               {m.startDate || '未設定'}
@@ -371,52 +333,6 @@ export function WbsPage() {
                             <small title="期限">〜 {m.deadline || '未設定'}</small>
                           </div>
                         </div>
-                        {expanded.has(m.id) &&
-                          steps.map((c) => (
-                            <div
-                              className="wbs-step-row"
-                              role="row"
-                              key={c.id}
-                              data-testid={`step-${c.wbsCode}`}
-                            >
-                              <div role="cell" className="wbs-step-code">
-                                {c.wbsCode}
-                              </div>
-                              <div role="cell" className="wbs-step-title">
-                                {c.title}
-                                {editable && <SubtaskEditButton item={c} />}
-                              </div>
-                              <div role="cell" className="wbs-step-status">
-                                {editable ? (
-                                  <select
-                                    aria-label={`${c.wbsCode} ステータス`}
-                                    value={c.status}
-                                    disabled={busy}
-                                    onChange={async (e) => {
-                                      try {
-                                        await act({
-                                          type: 'subtask',
-                                          payload: { id: c.id, status: e.target.value },
-                                        });
-                                        setMessage('小工程の進捗を保存しました。');
-                                      } catch (e) {
-                                        setMessage((e as Error).message);
-                                      }
-                                    }}
-                                  >
-                                    {Object.entries(referenceLabels).map(([v, label]) => (
-                                      <option key={v} value={v}>
-                                        {label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                ) : (
-                                  (referenceLabels[c.status as keyof typeof referenceLabels] ??
-                                  statusLabels[c.status])
-                                )}
-                              </div>
-                            </div>
-                          ))}
                       </Fragment>
                     );
                   })}
@@ -461,26 +377,15 @@ export function WbsPage() {
       )}
       {selected && <MissionPanel key={selected} id={selected} close={close} />}
       {phaseEdit && (
-        <Modal title="大工程名を編集" close={() => setPhaseEdit(null)}>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await act({
-                  type: 'phase',
-                  payload: { id: phaseEdit.id, title: new FormData(e.currentTarget).get('title') },
-                });
-                setPhaseEdit(null);
-              } catch (e) {
-                setMessage((e as Error).message);
-              }
-            }}
-          >
-            <Field label="大工程名">
-              <input name="title" required defaultValue={phaseEdit.title} />
-            </Field>
-            <Button disabled={busy}>保存</Button>
-          </form>
+        <Modal
+          title={phaseEdit === 'new' ? '大工程を追加' : '大工程名を編集'}
+          close={() => setPhaseEdit(null)}
+        >
+          <WbsStructureEditor
+            item={phaseEdit === 'new' ? undefined : phaseEdit}
+            level={1}
+            close={() => setPhaseEdit(null)}
+          />
         </Modal>
       )}
     </>

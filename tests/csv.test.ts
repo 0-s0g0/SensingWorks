@@ -5,14 +5,13 @@ it('quotes delimiters and newlines, adds UTF-8 BOM and neutralizes spreadsheet f
   const csv = encodeCsv([['日本語', 'a,"b"\nc', '=HYPERLINK("x")', '  +SUM(1,2)']]);
   expect(csv).toBe('\uFEFF"日本語","a,""b""\nc","\'=HYPERLINK(""x"")","\'  +SUM(1,2)"\r\n');
 });
-it('exports every WBS level with inherited step assignees and no private financial data', () => {
+it('exports every WBS level with assignees and no private financial data', () => {
   const s = createSeed();
   const csv = wbsCsv(s);
   expect(csv.split('\r\n').length).toBe(s.wbsItems.length + 2);
-  const step = csv.split('\r\n').find((r) => r.startsWith('"小工程","2.2.2"'))!;
-  expect(step).toContain('青木 海斗');
-  expect(step).toContain('中工程 2.2');
-  expect(step).toContain('2027-03-31');
+  const mission = csv.split('\r\n').find((r) => r.startsWith('"中工程","2.2"'))!;
+  expect(mission).toContain('青木 海斗');
+  expect(csv).not.toContain('"小工程"');
   expect(csv).toContain('"LOCKED"');
   expect(csv).not.toMatch(/reward|報酬|totalAmount|¥/);
 });

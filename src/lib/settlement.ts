@@ -1,6 +1,7 @@
 import { endOfMonth } from 'date-fns';
 import { compareUsers, isParticipant, type State } from './domain';
 import { savedPaymentResult, validPaymentDate } from './payment';
+import { pointFlow } from './points';
 import { format, jstDate } from './time';
 import { approvedTravelTotal } from './travel';
 
@@ -36,7 +37,10 @@ export function monthlySettlement(state: State, month: string) {
       const result = statement ? savedPaymentResult(statement, awards) : undefined;
       const livePoints = awards.reduce((sum, a) => sum + a.points, 0);
       const issues: string[] = [];
-      if (statement?.calculation && statement.calculation.points !== livePoints)
+      if (
+        statement?.calculation &&
+        (statement.calculation.earned ?? statement.calculation.points) !== livePoints
+      )
         issues.push('保存後にポイント変更あり');
       if (statement && statement.travelCost !== travel) issues.push('交通費に差額あり');
       if (!statement) issues.push('明細未作成');
@@ -57,8 +61,9 @@ export function monthlySettlement(state: State, month: string) {
         travel,
         result,
         issues,
-        points: result?.points ?? livePoints,
+        points: result?.earned ?? result?.points ?? livePoints,
         livePoints,
+        flow: pointFlow(state, person.id, month),
         aiFee:
           statement?.aiFee ?? state.aiFeeSettings.find((s) => s.id === person.id)?.monthlyFee ?? 0,
         included:
