@@ -61,10 +61,7 @@ describe('payment statements', () => {
     const action = { type: 'payment' as const, payload: { item } };
     expect(() => transition(state, action, team)).toThrow();
     const saved = transition(state, action, owner);
-    // 月単位の明細は 1pt = 1円。上限の設定がなければ上限なし。
-    expect(saved.paymentStatements).toMatchObject([
-      { ...item, pointRate: 1, variableCap: 100000000 },
-    ]);
+    expect(saved.paymentStatements).toMatchObject([item]);
     expect(
       transition(saved, { ...action, payload: { item: { ...item, aiFee: 5000 } } }, owner)
         .paymentStatements,
@@ -133,7 +130,7 @@ it('freezes calculations and records before and after revisions without trusting
     updatedBy: actor.id,
     revision: 1,
     roleAtSave: 'TEAM',
-    calculation: { points: 30, rawVariable: 30, workAmount: 40000, total: 44200 },
+    calculation: { points: 30, rawVariable: 3000, workAmount: 40000, total: 44200 },
   });
   expect(first.paymentRevisions[0].before).toBeNull();
   first.pointAwards.push(award('2026-09-02', 20));
@@ -155,7 +152,7 @@ it('freezes calculations and records before and after revisions without trusting
   );
   expect(second.paymentStatements[0]).toMatchObject({
     revision: 2,
-    calculation: { points: 50, workAmount: 50, total: 4250 },
+    calculation: { points: 50, workAmount: 5000, total: 9200 },
   });
   expect(second.paymentRevisions).toHaveLength(2);
   expect(second.paymentRevisions[0]).toEqual(first.paymentRevisions[0]);

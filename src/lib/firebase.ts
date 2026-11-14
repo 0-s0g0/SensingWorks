@@ -102,8 +102,6 @@ export function subscribeWorkspace(
         'paymentStatements' as const,
         'paymentRevisions' as const,
         'aiFeeSettings' as const,
-        'monthlySettings' as const,
-        'memberMonthSettings' as const,
       ]
     : [...collections];
   keys.push('travelClaims', 'travelTemplates', 'travelDeclarations');

@@ -1,7 +1,7 @@
 import { endOfMonth } from 'date-fns';
 import { compareUsers, isParticipant, type State } from './domain';
 import { savedPaymentResult, validPaymentDate } from './payment';
-import { pointFlow } from './points';
+import { awardDate } from './points';
 import { format, jstDate } from './time';
 import { approvedTravelTotal } from './travel';
 
@@ -20,10 +20,7 @@ export function monthlySettlement(state: State, month: string) {
         (c) => c.userId === person.id && c.date >= start && c.date <= end,
       );
       const awards = state.pointAwards.filter(
-        (a) =>
-          a.userId === person.id &&
-          format(a.awardedAt, 'yyyy-MM-dd') >= start &&
-          format(a.awardedAt, 'yyyy-MM-dd') <= end,
+        (a) => a.userId === person.id && awardDate(a) >= start && awardDate(a) <= end,
       );
       const statement = state.paymentStatements.find(
         (p) => p.userId === person.id && p.periodStart === start && p.periodEnd === end,
@@ -37,10 +34,7 @@ export function monthlySettlement(state: State, month: string) {
       const result = statement ? savedPaymentResult(statement, awards) : undefined;
       const livePoints = awards.reduce((sum, a) => sum + a.points, 0);
       const issues: string[] = [];
-      if (
-        statement?.calculation &&
-        (statement.calculation.earned ?? statement.calculation.points) !== livePoints
-      )
+      if (statement?.calculation && statement.calculation.points !== livePoints)
         issues.push('保存後にポイント変更あり');
       if (statement && statement.travelCost !== travel) issues.push('交通費に差額あり');
       if (!statement) issues.push('明細未作成');
@@ -61,9 +55,8 @@ export function monthlySettlement(state: State, month: string) {
         travel,
         result,
         issues,
-        points: result?.earned ?? result?.points ?? livePoints,
+        points: result?.points ?? livePoints,
         livePoints,
-        flow: pointFlow(state, person.id, month),
         aiFee:
           statement?.aiFee ?? state.aiFeeSettings.find((s) => s.id === person.id)?.monthlyFee ?? 0,
         included:
@@ -78,12 +71,7 @@ export function teamPointProgress(state: State, month: string) {
   const { start, end } = monthPeriod(month);
   const teamIds = new Set(state.users.filter((u) => u.role === 'TEAM').map((u) => u.id));
   const earned = state.pointAwards
-    .filter(
-      (a) =>
-        teamIds.has(a.userId) &&
-        format(a.awardedAt, 'yyyy-MM-dd') >= start &&
-        format(a.awardedAt, 'yyyy-MM-dd') <= end,
-    )
+    .filter((a) => teamIds.has(a.userId) && awardDate(a) >= start && awardDate(a) <= end)
     .reduce((sum, a) => sum + a.points, 0);
   const target = 7500;
   return {

@@ -979,15 +979,15 @@ it('management can approve a participant-created mission without a private rewar
   expect((await getDoc(doc(db, 'rewardPrivate', mission.id))).data()?.totalAmount).toBe(0);
 });
 
-it('weekly awards: LEADER and management can award, TEAM and self-awards are refused, settings are management only', async () => {
+it('weekly scores are capped at 100 and extra points are management-only', async () => {
   await env.withSecurityRulesDisabled(async (c) =>
     updateDoc(doc(c.firestore(), 'users', 'demo-sato'), { role: 'LEADER' }),
   );
   const id = 'weekly_demo-aoki_2026-09-21';
-  const award = (userId: string, by: string) => ({
+  const weekly = (userId: string, by: string, points = 80) => ({
     missionId: '',
     userId,
-    points: 80,
+    points,
     awardedAt: '2026-09-28T00:00:00.000Z',
     approvedBy: by,
     source: 'weekly',
@@ -995,10 +995,13 @@ it('weekly awards: LEADER and management can award, TEAM and self-awards are ref
     note: '手順書を提出',
   });
   await assertSucceeds(
-    setDoc(doc(as('demo-sato'), 'pointAwards', id), award('demo-aoki', 'demo-sato')),
+    setDoc(doc(as('demo-sato'), 'pointAwards', id), weekly('demo-aoki', 'demo-sato')),
   );
   await assertSucceeds(
-    updateDoc(doc(as('demo-owner'), 'pointAwards', id), { points: 90, approvedBy: 'demo-owner' }),
+    updateDoc(doc(as('demo-owner'), 'pointAwards', id), { points: 100, approvedBy: 'demo-owner' }),
+  );
+  await assertFails(
+    updateDoc(doc(as('demo-owner'), 'pointAwards', id), { points: 101, approvedBy: 'demo-owner' }),
   );
   await assertFails(
     updateDoc(doc(as('demo-owner'), 'pointAwards', id), { awardedAt: '2026-10-01T00:00:00.000Z' }),
@@ -1006,26 +1009,40 @@ it('weekly awards: LEADER and management can award, TEAM and self-awards are ref
   await assertFails(
     setDoc(
       doc(as('demo-tanaka'), 'pointAwards', 'weekly_demo-sato_2026-09-21'),
-      award('demo-sato', 'demo-tanaka'),
+      weekly('demo-sato', 'demo-tanaka'),
     ),
   );
   await assertFails(
     setDoc(
       doc(as('demo-sato'), 'pointAwards', 'weekly_demo-sato_2026-09-21'),
-      award('demo-sato', 'demo-sato'),
+      weekly('demo-sato', 'demo-sato'),
     ),
   );
   await assertFails(deleteDoc(doc(as('demo-owner'), 'pointAwards', id)));
-  await assertSucceeds(setDoc(doc(as('demo-owner'), 'monthlySettings', '2026-09'), { cap: 300 }));
-  await assertFails(setDoc(doc(as('demo-sato'), 'monthlySettings', '2026-10'), { cap: 300 }));
-  await assertFails(getDoc(doc(as('demo-aoki'), 'monthlySettings', '2026-09')));
-  await assertSucceeds(
-    setDoc(doc(as('demo-owner'), 'memberMonthSettings', 'demo-aoki_2026-09'), {
-      userId: 'demo-aoki',
-      month: '2026-09',
-      capOverride: null,
-      extra: 50,
+  const extra = (by: string, points = 500) => ({
+    missionId: '',
+    userId: 'demo-aoki',
+    points,
+    awardedAt: '2026-10-02T00:00:00.000Z',
+    approvedBy: by,
+    source: 'extra',
+    countedOn: '2026-09-01',
+    note: '追加の調査',
+  });
+  const extraId = 'extra_demo-aoki_2026-09';
+  await assertSucceeds(setDoc(doc(as('demo-owner'), 'pointAwards', extraId), extra('demo-owner')));
+  await assertSucceeds(updateDoc(doc(as('demo-owner'), 'pointAwards', extraId), { points: 800 }));
+  await assertFails(
+    setDoc(doc(as('demo-sato'), 'pointAwards', 'extra_demo-aoki_2026-10'), {
+      ...extra('demo-sato'),
+      countedOn: '2026-10-01',
     }),
   );
-  await assertFails(getDoc(doc(as('demo-aoki'), 'memberMonthSettings', 'demo-aoki_2026-09')));
+  await assertFails(
+    setDoc(doc(as('demo-owner'), 'pointAwards', 'extra_demo-aoki_2026-10'), {
+      ...extra('demo-owner'),
+      countedOn: '2026-10-05',
+    }),
+  );
+  await assertFails(deleteDoc(doc(as('demo-owner'), 'pointAwards', extraId)));
 });

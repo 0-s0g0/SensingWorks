@@ -9,7 +9,6 @@ import { format, jstDate } from '@/lib/time';
 import { travelStatusLabels, travelTotal } from '@/lib/travel';
 import { monthlySettlement, monthPeriod, teamPointProgress } from '@/lib/settlement';
 import { validPaymentDate } from '@/lib/payment';
-import { baseCap, capFor, memberMonthId } from '@/lib/points';
 import { Field, Modal, Notice } from './ui/primitives';
 import { Button } from './ui/button';
 import { TravelReview } from './travel-review';
@@ -77,7 +76,6 @@ export function MonthlyManagement() {
             対象月に承認された、現在のTEAMメンバー全員の合計です。LEADER・OWNER・ADMINは含みません。
           </p>
         </section>
-        <MonthPointSettings key={month} month={month} />
         <div className="settlement-stats">
           <div>
             <span>保存済み明細の支払合計</span>
@@ -144,16 +142,7 @@ export function MonthlyManagement() {
                     </button>
                     {!r.person.active && <small>（無効）</small>}
                   </th>
-                  <td>
-                    {r.points} pt
-                    {(r.flow.carriedIn > 0 || r.flow.carryOut > 0) && (
-                      <small className="cell-note">
-                        {r.flow.carriedIn > 0 && `前月から${r.flow.carriedIn}pt繰越`}
-                        {r.flow.carriedIn > 0 && r.flow.carryOut > 0 && ' / '}
-                        {r.flow.carryOut > 0 && `翌月へ${r.flow.carryOut}pt繰越`}
-                      </small>
-                    )}
-                  </td>
+                  <td>{r.points} pt</td>
                   <td>
                     {r.result ? yen(r.result.workAmount) : '未設定'}
                     {r.statement && (
@@ -316,34 +305,20 @@ export function MonthlyManagement() {
             </div>
           )}
           <section className="detail-section">
-            <h3>ポイントと繰り越し（1pt＝1円）</h3>
-            <p>
-              前月からの繰り越し {detail.flow.carriedIn} pt ＋ 当月の獲得 {detail.flow.earned} pt ＝{' '}
-              {detail.flow.available} pt
-            </p>
-            <p>
-              当月の上限 {detail.flow.cap === null ? '設定なし' : `${detail.flow.cap} pt`} →
-              支払対象 {detail.flow.payable} pt · 翌月へ繰り越し {detail.flow.carryOut} pt
-            </p>
-            <MemberMonthSetting
-              key={`${detail.person.id}_${month}_${JSON.stringify(state.memberMonthSettings.find((x) => x.id === memberMonthId(detail.person.id, month)))}`}
-              userId={detail.person.id}
-              month={month}
-            />
-          </section>
-          <section className="detail-section">
             <h3>現在の確定ポイントの内訳 · {detail.livePoints} pt</h3>
             {detail.awards.map((a) => {
               const m = state.wbsItems.find((m) => m.id === a.missionId);
               return (
                 <p key={a.id}>
                   {a.source === 'weekly'
-                    ? `週次の点数（${a.weekStart}の週）${a.note ? ` · ${a.note}` : ''}`
-                    : m
-                      ? `${m.wbsCode} ${m.title}`
-                      : '工程情報なし'}{' '}
-                  · {a.points} pt（{format(a.awardedAt, 'M/d')}
-                  {a.source === 'weekly' ? '付与' : '承認'}）
+                    ? `週次の点数（${a.weekStart}の週）`
+                    : a.source === 'extra'
+                      ? `その他加算（${a.countedOn?.slice(0, 7)}）`
+                      : m
+                        ? `${m.wbsCode} ${m.title}`
+                        : '工程情報なし'}
+                  {a.note ? ` · ${a.note}` : ''} · {a.points} pt
+                  {a.source ? '' : `（${format(a.awardedAt, 'M/d')}承認）`}
                 </p>
               );
             })}
@@ -433,113 +408,6 @@ function AiFeeSetting({ userId, name }: { userId: string; name: string }) {
         月額を保存
       </Button>
       {saved && <p className="help-text">保存済み：{yen(saved.monthlyFee)} / 月</p>}
-      <Notice text={message} />
-    </form>
-  );
-}
-
-function MonthPointSettings({ month }: { month: string }) {
-  const { state, act, busy } = useStore();
-  const saved = state.monthlySettings.find((s) => s.id === month);
-  const inherited = baseCap(state, month);
-  const [cap, setCap] = useState<number>(saved?.cap ?? inherited ?? 0);
-  const [message, setMessage] = useState('');
-  return (
-    <form
-      className="detail-section"
-      aria-label="月の点数の上限"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        try {
-          await act({ type: 'monthSetting', payload: { month, cap } });
-          setMessage('保存しました。');
-        } catch (error) {
-          setMessage((error as Error).message);
-        }
-      }}
-    >
-      <h3>{month}の点数の上限（1人あたり・1pt＝1円）</h3>
-      <Field label="この月の上限（pt）">
-        <input
-          aria-label="この月の上限（pt）"
-          type="number"
-          min={0}
-          max={100000000}
-          step={1}
-          required
-          value={Number.isNaN(cap) ? '' : cap}
-          onChange={(e) => setCap(e.target.valueAsNumber)}
-        />
-      </Field>
-      <Button type="submit" size="sm" variant="outline" disabled={busy || saved?.cap === cap}>
-        上限を保存
-      </Button>
-      <p className="help-text">
-        {saved
-          ? `保存済み：${saved.cap} pt。`
-          : inherited === null
-            ? '上限は未設定です（設定した月から繰り越しが始まります）。'
-            : `未設定のため、直前に設定した月の上限（${inherited} pt）を使います。`}
-        上限を超えた分は、翌月以降に繰り越します。
-      </p>
-      <Notice text={message} />
-    </form>
-  );
-}
-function MemberMonthSetting({ userId, month }: { userId: string; month: string }) {
-  const { state, act, busy } = useStore();
-  const saved = state.memberMonthSettings.find((s) => s.id === memberMonthId(userId, month));
-  const [override, setOverride] = useState<number | null>(saved?.capOverride ?? null);
-  const [extra, setExtra] = useState(saved?.extra ?? 0);
-  const [message, setMessage] = useState('');
-  const effective = capFor(state, userId, month);
-  return (
-    <form
-      aria-label="個人別の月設定"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        try {
-          await act({
-            type: 'memberMonthSetting',
-            payload: { userId, month, capOverride: override, extra },
-          });
-          setMessage('保存しました。');
-        } catch (error) {
-          setMessage((error as Error).message);
-        }
-      }}
-    >
-      <Field label="この人だけの上限（空欄なら全体の上限）">
-        <input
-          aria-label="この人だけの上限（pt）"
-          type="number"
-          min={0}
-          max={100000000}
-          step={1}
-          value={override ?? ''}
-          onChange={(e) =>
-            setOverride(e.target.value === '' ? null : Number(e.target.valueAsNumber))
-          }
-        />
-      </Field>
-      <Field label="上限への上乗せ（pt）">
-        <input
-          aria-label="上限への上乗せ（pt）"
-          type="number"
-          min={0}
-          max={100000000}
-          step={1}
-          required
-          value={Number.isNaN(extra) ? '' : extra}
-          onChange={(e) => setExtra(e.target.valueAsNumber)}
-        />
-      </Field>
-      <Button type="submit" size="sm" variant="outline" disabled={busy}>
-        個人別の設定を保存
-      </Button>
-      <p className="help-text">
-        この人の{month}の上限：{effective === null ? '設定なし' : `${effective} pt`}
-      </p>
       <Notice text={message} />
     </form>
   );

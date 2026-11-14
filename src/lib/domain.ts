@@ -5,13 +5,7 @@ import {
   type PaymentStatement,
   type PaymentRevision,
 } from './payment';
-import {
-  memberMonthId,
-  validMonth,
-  wholeMonth,
-  type MemberMonthSetting,
-  type MonthlySetting,
-} from './points';
+import { extraAwardId, validMonth, weekMaxPoints, weeklyAwardId } from './points';
 import { addDays, startOfWeek } from 'date-fns';
 import { format, jstDate } from './time';
 export type Status =
@@ -105,8 +99,11 @@ export type PointAward = {
   /** 付与した人。週次の点数では、最後に点数を付けた人です。 */
   approvedBy: string;
   /** 週次の点数（LEADER等が成果物を見て付けたもの）は 'weekly'。以前の中工程の点数は未設定です。 */
-  source?: 'weekly';
+  source?: 'weekly' | 'extra';
+  /** 週次の点数：週の開始日（月曜日）。この日の属する月に数えます。 */
   weekStart?: string;
+  /** その他加算：対象月の1日。この日の属する月に数えます。 */
+  countedOn?: string;
   note?: string;
 };
 export type RewardPrivate = {
@@ -152,8 +149,6 @@ export type State = {
   paymentStatements: PaymentStatement[];
   paymentRevisions: PaymentRevision[];
   aiFeeSettings: { id: string; monthlyFee: number }[];
-  monthlySettings: MonthlySetting[];
-  memberMonthSettings: MemberMonthSetting[];
   travelClaims: TravelClaim[];
   travelDeclarations: { id: string; userId: string; month: string; status: 'NONE' | 'CANCELLED' }[];
   travelTemplates: TravelTemplate[];
@@ -174,8 +169,7 @@ export type Action = {
     | 'paid'
     | 'aiFeeSetting'
     | 'weeklyAward'
-    | 'monthSetting'
-    | 'memberMonthSetting'
+    | 'extraAward'
     | 'userNumber'
     | 'payment'
     | 'travelDeclaration'
@@ -229,8 +223,6 @@ export const emptyState = (): State => ({
   aiFeeSettings: [],
   travelClaims: [],
   travelDeclarations: [],
-  monthlySettings: [],
-  memberMonthSettings: [],
   travelTemplates: [],
   activityLogs: [],
 });
@@ -418,9 +410,10 @@ export function transition(state: State, action: Action, actor: Profile): State 
       )
         throw Error('週の開始日（月曜日）を確認してください。');
       integer(p.points, '点数');
-      if ((p.points as number) > 1000000) throw Error('点数は1,000,000以下で入力してください。');
+      if ((p.points as number) > weekMaxPoints)
+        throw Error(`週の点数は${weekMaxPoints}点満点です。`);
       if (note.length > 2000) throw Error('コメントは2,000文字以内で入力してください。');
-      const id = `weekly_${userId}_${weekStart}`;
+      const id = weeklyAwardId(userId, weekStart);
       const old = s.pointAwards.find((a) => a.id === id);
       const award = {
         id,
@@ -436,38 +429,33 @@ export function transition(state: State, action: Action, actor: Profile): State 
       s.pointAwards = [...s.pointAwards.filter((a) => a.id !== id), award];
       break;
     }
-    case 'monthSetting': {
-      owner();
-      const month = String(p.month ?? '');
-      if (!validMonth(month)) throw Error('対象月を確認してください。');
-      integer(p.cap, '月の上限');
-      s.monthlySettings = [
-        ...s.monthlySettings.filter((x) => x.id !== month),
-        { id: month, cap: p.cap as number },
-      ];
-      break;
-    }
-    case 'memberMonthSetting': {
+    case 'extraAward': {
       owner();
       const userId = String(p.userId ?? ''),
-        month = String(p.month ?? '');
+        month = String(p.month ?? ''),
+        note = String(p.note ?? '').trim();
       if (!validMonth(month)) throw Error('対象月を確認してください。');
-      if (!s.users.some((u) => u.id === userId && isParticipant(u)))
+      if (!s.users.some((u) => u.id === userId && isParticipant(u) && u.active))
         throw Error('対象者が見つかりません。');
-      const capOverride =
-        p.capOverride === null || p.capOverride === undefined ? null : p.capOverride;
-      if (capOverride !== null) integer(capOverride, '個別の上限');
-      integer(p.extra, '上乗せ');
-      const id = memberMonthId(userId, month);
-      s.memberMonthSettings = s.memberMonthSettings.filter((x) => x.id !== id);
-      if (capOverride !== null || (p.extra as number) > 0)
-        s.memberMonthSettings.push({
+      integer(p.points, '点数');
+      if ((p.points as number) > 1000000) throw Error('点数は1,000,000以下で入力してください。');
+      if (note.length > 2000) throw Error('コメントは2,000文字以内で入力してください。');
+      const id = extraAwardId(userId, month);
+      const old = s.pointAwards.find((a) => a.id === id);
+      s.pointAwards = [
+        ...s.pointAwards.filter((a) => a.id !== id),
+        {
           id,
+          missionId: '',
           userId,
-          month,
-          capOverride: capOverride as number | null,
-          extra: p.extra as number,
-        });
+          points: p.points as number,
+          awardedAt: old?.awardedAt ?? now,
+          approvedBy: actor.id,
+          source: 'extra' as const,
+          countedOn: `${month}-01`,
+          note,
+        },
+      ];
       break;
     }
     case 'payment': {
@@ -483,7 +471,6 @@ export function transition(state: State, action: Action, actor: Profile): State 
         actor.id,
         now,
         (previous?.revision ?? 0) + 1,
-        wholeMonth(item.periodStart, item.periodEnd) ? s : undefined,
       );
       const withoutId = ({ id: _id, ...data }: PaymentStatement) => data;
       s.paymentRevisions.push({
@@ -938,8 +925,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
       payment: '支払明細を保存',
       aiFeeSetting: '月額AI利用料を設定',
       weeklyAward: '週次の点数を保存',
-      monthSetting: '月の上限を保存',
-      memberMonthSetting: '個人別の月設定を保存',
+      extraAward: 'その他加算を保存',
       userNumber: 'ユーザー番号を設定',
       travelClaim: '交通費申請を保存',
       travelReview: '交通費申請を審査',

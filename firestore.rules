@@ -165,38 +165,36 @@ service cloud.firestore {
     && d.source == 'weekly' && d.missionId == ''
     && d.weekStart is string && d.weekStart.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
     && id == 'weekly_' + d.userId + '_' + d.weekStart
-    && validInt(d.points) && d.points <= 1000000
+    && validInt(d.points) && d.points <= 100
     && d.note is string && d.note.size() <= 2000
     && d.awardedAt is string
     && d.approvedBy == request.auth.uid && d.userId != request.auth.uid
     && get(/databases/$(database)/documents/users/$(d.userId)).data.active == true
     && get(/databases/$(database)/documents/users/$(d.userId)).data.role in ['TEAM','LEADER','OWNER'];
   }
+  function extraAward(id, d) {
+   return d.keys().hasOnly(['missionId','userId','points','awardedAt','approvedBy','source','countedOn','note'])
+    && d.source == 'extra' && d.missionId == ''
+    && d.countedOn is string && d.countedOn.matches('[0-9]{4}-(0[1-9]|1[0-2])-01')
+    && id == 'extra_' + d.userId + '_' + d.countedOn[0:7]
+    && validInt(d.points) && d.points <= 1000000
+    && d.note is string && d.note.size() <= 2000
+    && d.awardedAt is string && d.approvedBy == request.auth.uid
+    && get(/databases/$(database)/documents/users/$(d.userId)).data.active == true
+    && get(/databases/$(database)/documents/users/$(d.userId)).data.role in ['TEAM','LEADER','OWNER'];
+  }
   match /pointAwards/{id} {
    allow read: if member();
-   allow create: if (owner() && awardValid(id)) || (awarder() && weeklyAward(id, request.resource.data));
-   allow update: if awarder() && resource.data.get('source', '') == 'weekly' && weeklyAward(id, request.resource.data)
-    && request.resource.data.awardedAt == resource.data.awardedAt
-    && request.resource.data.userId == resource.data.userId
-    && request.resource.data.weekStart == resource.data.weekStart;
+   allow create: if (owner() && (awardValid(id) || extraAward(id, request.resource.data))) || (awarder() && weeklyAward(id, request.resource.data));
+   allow update: if (awarder() && resource.data.get('source', '') == 'weekly' && weeklyAward(id, request.resource.data)
+     && request.resource.data.awardedAt == resource.data.awardedAt
+     && request.resource.data.userId == resource.data.userId
+     && request.resource.data.weekStart == resource.data.weekStart)
+    || (owner() && resource.data.get('source', '') == 'extra' && extraAward(id, request.resource.data)
+     && request.resource.data.awardedAt == resource.data.awardedAt
+     && request.resource.data.userId == resource.data.userId
+     && request.resource.data.countedOn == resource.data.countedOn);
    allow delete: if false;
-  }
-  match /monthlySettings/{id} {
-   allow read: if owner();
-   allow create, update: if owner() && id.matches('[0-9]{4}-(0[1-9]|1[0-2])')
-    && request.resource.data.keys().hasOnly(['cap']) && validInt(request.resource.data.cap);
-   allow delete: if false;
-  }
-  match /memberMonthSettings/{id} {
-   allow read: if owner();
-   allow create, update: if owner()
-    && request.resource.data.keys().hasOnly(['userId','month','capOverride','extra'])
-    && request.resource.data.month.matches('[0-9]{4}-(0[1-9]|1[0-2])')
-    && id == request.resource.data.userId + '_' + request.resource.data.month
-    && validInt(request.resource.data.extra)
-    && (request.resource.data.capOverride == null || validInt(request.resource.data.capOverride))
-    && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role != 'ADMIN';
-   allow delete: if owner();
   }
   function travelRoute(d) {
    return nonEmpty(d.departure) && d.departure.size() <= 200 && nonEmpty(d.arrival) && d.arrival.size() <= 200
@@ -276,8 +274,7 @@ service cloud.firestore {
     && d.roleAtSave == get(/databases/$(database)/documents/users/$(d.userId)).data.role
     && d.updatedBy == request.auth.uid && d.updatedAt is string && d.updatedAt.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T.*Z')
     && validInt(d.revision) && d.revision > 0
-    && c.keys().hasOnly(['points','earned','carriedIn','carryOut','rawVariable','variable','workAmount','total'])
-    && (!('carryOut' in c) || (validInt(c.earned) && validInt(c.carriedIn) && validInt(c.carryOut) && c.points == c.earned + c.carriedIn && c.carryOut == c.points - c.variable && d.pointRate == 1))
+    && c.keys().hasOnly(['points','rawVariable','variable','workAmount','total'])
     && c.points is int && c.points >= 0 && c.rawVariable == c.points * d.pointRate && c.rawVariable <= 9007199254740991
     && c.variable == (c.rawVariable < d.variableCap ? c.rawVariable : d.variableCap)
     && c.workAmount == (d.amountMode == 'manual' && d.manualAmount != null ? d.manualAmount : c.variable)
@@ -330,7 +327,7 @@ service cloud.firestore {
   }
   match /activityLogs/{id} {
    allow read: if member();
-   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','月の上限を保存','個人別の月設定を保存','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
+   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','その他加算を保存','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
    allow update,delete: if false;
   }
   match /{document=**} { allow read,write: if false; }

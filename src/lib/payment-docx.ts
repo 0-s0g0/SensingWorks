@@ -95,24 +95,13 @@ export async function paymentDocx(
             ),
           }),
           new Paragraph({ text: '作業報酬の計算・調整', spacing: { before: 320, after: 160 } }),
-          ...(c.carryOut !== undefined
-            ? [
-                new Paragraph(
-                  `前月からの繰り越し ${(c.carriedIn ?? 0).toLocaleString('ja-JP')} pt ＋ 当月の獲得 ${(c.earned ?? 0).toLocaleString('ja-JP')} pt ＝ ${c.points.toLocaleString('ja-JP')} pt（1pt＝1円）`,
-                ),
-                new Paragraph(
-                  `当月の上限：${yen(p.variableCap)}　支払対象（上限適用後）：${yen(c.variable)}　翌月への繰り越し：${c.carryOut.toLocaleString('ja-JP')} pt`,
-                ),
-              ]
-            : [
-                new Paragraph(`対象期間の承認済みポイント：${c.points.toLocaleString('ja-JP')} pt`),
-                new Paragraph(
-                  `計算額：${c.points.toLocaleString('ja-JP')} pt × ${yen(p.pointRate)} / pt ＝ ${yen(c.rawVariable)}`,
-                ),
-                new Paragraph(
-                  `上限額：${yen(p.variableCap)}　ポイント計算額（上限適用後）：${yen(c.variable)}`,
-                ),
-              ]),
+          new Paragraph(`対象期間のポイント：${c.points.toLocaleString('ja-JP')} pt`),
+          new Paragraph(
+            `計算額：${c.points.toLocaleString('ja-JP')} pt × ${yen(p.pointRate)} / pt ＝ ${yen(c.rawVariable)}`,
+          ),
+          new Paragraph(
+            `上限額：${yen(p.variableCap)}　ポイント計算額（上限適用後）：${yen(c.variable)}`,
+          ),
           new Paragraph(
             `採用する作業報酬：${yen(c.workAmount)}（${hasManualAmount(p) ? '手動設定' : 'ポイント計算'}）`,
           ),
@@ -122,7 +111,9 @@ export async function paymentDocx(
               ? 'ポイント・金額は明細の保存時点の記録です。'
               : '旧形式の明細のため、現在のポイントから計算しています。',
           ),
-          new Paragraph('ポイントは承認日を日本時間で集計し、対象期間の開始日・終了日を含みます。'),
+          new Paragraph(
+            'ポイントは、週ごとの点数は週の開始日（月曜日）、その他加算は対象月、承認済みの中工程は承認日（日本時間）で集計します。',
+          ),
         ],
       },
     ],

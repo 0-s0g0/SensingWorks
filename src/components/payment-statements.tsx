@@ -2,12 +2,20 @@
 import { AccordionCard } from './ui/accordion-card';
 import { approvedTravelTotal } from '@/lib/travel';
 import { useState } from 'react';
-import { endOfMonth, startOfMonth } from 'date-fns';
+import { addDays, endOfMonth, startOfMonth } from 'date-fns';
 import { useStore } from '@/lib/store';
-import { isParticipant, yen } from '@/lib/domain';
-import { wholeMonth } from '@/lib/points';
+import { isParticipant, yen, type PointAward } from '@/lib/domain';
 import {
-  applyMonthlyRules,
+  awardDate,
+  defaultPointRate,
+  extraAwardId,
+  noCap,
+  weekMaxPoints,
+  weeklyAwardId,
+  weeksIn,
+} from '@/lib/points';
+import { weeklyEnd, weeklyFields, weeklyStart, weeklyStatus } from '@/lib/weekly';
+import {
   calculatePayment,
   defaultAmountMode,
   hasManualAmount,
@@ -74,8 +82,8 @@ function PaymentEditor({ userId, month }: { userId: string; month?: string }) {
             periodEnd: end,
             aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
             travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
-            pointRate: 1,
-            variableCap: 0,
+            pointRate: defaultPointRate,
+            variableCap: noCap,
             amountMode: defaultAmountMode(state.users.find((u) => u.id === userId)!.role),
             manualAmount: null,
             changeReason: '',
@@ -133,14 +141,9 @@ function PaymentForm({
   const [working, setWorking] = useState(false);
   let result: ReturnType<typeof calculatePayment> | undefined;
   let error = '';
-  const month = wholeMonth(item.periodStart, item.periodEnd);
   try {
-    if (!month)
-      throw Error(
-        '対象期間は月初から月末までの1か月で指定してください（点数の上限と繰り越しは月単位です）。',
-      );
     if (isLeader && !hasManualAmount(item)) throw Error('LEADERの定額作業報酬を入力してください。');
-    result = calculatePayment(item, state.pointAwards, state);
+    result = calculatePayment(item, state.pointAwards);
   } catch (e) {
     error = (e as Error).message;
   }
@@ -154,7 +157,7 @@ function PaymentForm({
         ? await (
             await import('@/lib/payment-docx')
           ).paymentDocx(
-            { ...item, calculation: calculatePayment(item, state.pointAwards, state) },
+            { ...item, calculation: calculatePayment(item, state.pointAwards) },
             name,
             outputDate,
             state.pointAwards,
@@ -177,188 +180,406 @@ function PaymentForm({
     }
   }
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'word');
-      }}
-    >
-      <fieldset className="payment-mode">
-        <legend>今月の作業報酬</legend>
-        <label>
-          <input
-            type="radio"
-            name="amount-mode"
-            disabled={isLeader}
-            checked={(item.amountMode ?? 'points') === 'points'}
-            onChange={() =>
-              setItem({ ...item, amountMode: 'points', manualAmount: null, changeReason: '' })
-            }
-          />
-          ポイントから自動計算
-        </label>
-        <label>
-          <input
-            type="radio"
-            name="amount-mode"
-            checked={item.amountMode === 'manual'}
-            onChange={() =>
-              setItem({ ...item, amountMode: 'manual', manualAmount: null, changeReason: '' })
-            }
-          />
-          {isLeader ? '定額で支払い（ポイント数に関係なし）' : '手動で金額を設定'}
-        </label>
-      </fieldset>
-      {item.amountMode === 'manual' && (
-        <Field label={isLeader ? '定額作業報酬（円）' : '手動設定する作業報酬（円）'}>
-          <input
-            type="number"
-            min={0}
-            max={100000000}
-            step={1}
-            value={
-              item.manualAmount == null || Number.isNaN(item.manualAmount) ? '' : item.manualAmount
-            }
-            required={isLeader}
-            placeholder={isLeader ? '定額を入力（0円も可）' : '未入力ならポイントから計算'}
-            onChange={(e) =>
-              setItem({
-                ...item,
-                manualAmount: e.target.value === '' ? null : e.target.valueAsNumber,
-              })
-            }
-          />
-        </Field>
+    <>
+      {(item.amountMode ?? 'points') === 'points' && (
+        <WeeklyScoring userId={item.userId} start={item.periodStart} end={item.periodEnd} />
       )}
-      <Field label="変更理由">
-        <textarea
-          aria-label="変更理由"
-          maxLength={1000}
-          required={hasManualAmount(item)}
-          value={item.changeReason ?? ''}
-          placeholder="例：今月のリーダー業務を含めて調整"
-          onChange={(e) => setItem({ ...item, changeReason: e.target.value })}
-        />
-      </Field>
-      <p>
-        AI利用料と交通費は、作業報酬に別途加算します。
-        {isLeader
-          ? 'LEADERは定額の入力が必要です。0円も指定できます。'
-          : '手動金額が未入力の場合はポイント計算額を採用します。0円の指定もできます。'}
-      </p>
-      <div className="form-grid">
-        <Field label="出力日">
-          <input
-            required
-            type="date"
-            value={outputDate}
-            onChange={(e) => setOutputDate(e.target.value)}
-          />
-        </Field>
-        {(
-          [
-            ['aiFee', 'AI利用料（定額・円）'],
-            ['travelCost', '交通費（円）'],
-          ] as const
-        ).map(([key, label]) => (
-          <Field key={key} label={label}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'word');
+        }}
+      >
+        <fieldset className="payment-mode">
+          <legend>今月の作業報酬</legend>
+          <label>
+            <input
+              type="radio"
+              name="amount-mode"
+              disabled={isLeader}
+              checked={(item.amountMode ?? 'points') === 'points'}
+              onChange={() =>
+                setItem({ ...item, amountMode: 'points', manualAmount: null, changeReason: '' })
+              }
+            />
+            ポイントから自動計算
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="amount-mode"
+              checked={item.amountMode === 'manual'}
+              onChange={() =>
+                setItem({ ...item, amountMode: 'manual', manualAmount: null, changeReason: '' })
+              }
+            />
+            {isLeader ? '定額で支払い（ポイント数に関係なし）' : '手動で金額を設定'}
+          </label>
+        </fieldset>
+        {item.amountMode === 'manual' && (
+          <Field label={isLeader ? '定額作業報酬（円）' : '手動設定する作業報酬（円）'}>
             <input
               type="number"
-              required
               min={0}
               max={100000000}
               step={1}
-              value={Number.isNaN(item[key]) ? '' : item[key]}
-              onChange={(e) => setItem({ ...item, [key]: e.target.valueAsNumber })}
+              value={
+                item.manualAmount == null || Number.isNaN(item.manualAmount)
+                  ? ''
+                  : item.manualAmount
+              }
+              required={isLeader}
+              placeholder={isLeader ? '定額を入力（0円も可）' : '未入力ならポイントから計算'}
+              onChange={(e) =>
+                setItem({
+                  ...item,
+                  manualAmount: e.target.value === '' ? null : e.target.valueAsNumber,
+                })
+              }
             />
           </Field>
-        ))}
-      </div>
-      <p>
-        現在の月額AI利用料：
-        {yen(state.aiFeeSettings.find((s) => s.id === item.userId)?.monthlyFee ?? 0)}
-        （本人への支払いに加算）
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={busy || working}
-        onClick={() =>
-          setItem({
-            ...item,
-            aiFee: state.aiFeeSettings.find((s) => s.id === item.userId)?.monthlyFee ?? 0,
-          })
-        }
-      >
-        月額AI利用料を明細に反映
-      </Button>
-      <p>
-        対象期間の承認済み交通費：
-        {yen(
-          approvedTravelTotal(state.travelClaims, item.userId, item.periodStart, item.periodEnd),
         )}
-        （承認済みのみ）
-      </p>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={busy || working}
-        onClick={() =>
-          setItem({
-            ...item,
-            travelCost: approvedTravelTotal(
-              state.travelClaims,
-              item.userId,
-              item.periodStart,
-              item.periodEnd,
-            ),
-          })
-        }
-      >
-        承認済み交通費を明細に反映
-      </Button>
-      <p>反映ボタンで交通費欄を置き換えます。交通費の承認後は再度反映し、明細を保存してください。</p>
-      <p>
-        1pt＝1円です。作業報酬（ポイント計算）＝ 前月からの繰り越し ＋ 当月に獲得した点数 を、
-        その月の上限まで支払い、超えた分は翌月に繰り越します。上限は管理画面の月の設定で決めます。
-      </p>
-      {result && (
-        <div aria-label="支払明細プレビュー">
-          <p>
-            前月からの繰り越し {result.carriedIn ?? 0} pt ＋ 当月の獲得 {result.earned ?? 0} pt ＝{' '}
-            {result.points} pt
-          </p>
-          <p>
-            この月の上限 {yen(applyMonthlyRules(item, state).variableCap)} → ポイント計算額{' '}
-            {yen(result.variable)}（翌月へ繰り越し {result.carryOut ?? 0} pt）
-          </p>
-          <p>
-            採用する作業報酬：{yen(result.workAmount)}（
-            {hasManualAmount(item) ? '手動設定' : 'ポイント計算'}）
-          </p>
-          {initial.calculation &&
-            (initial.calculation.earned ?? initial.calculation.points) !==
-              (result.earned ?? result.points) && (
+        <Field label="変更理由">
+          <textarea
+            aria-label="変更理由"
+            maxLength={1000}
+            required={hasManualAmount(item)}
+            value={item.changeReason ?? ''}
+            placeholder="例：今月のリーダー業務を含めて調整"
+            onChange={(e) => setItem({ ...item, changeReason: e.target.value })}
+          />
+        </Field>
+        <p>
+          AI利用料と交通費は、作業報酬に別途加算します。
+          {isLeader
+            ? 'LEADERは定額の入力が必要です。0円も指定できます。'
+            : '手動金額が未入力の場合はポイント計算額を採用します。0円の指定もできます。'}
+        </p>
+        <div className="form-grid">
+          <Field label="出力日">
+            <input
+              required
+              type="date"
+              value={outputDate}
+              onChange={(e) => setOutputDate(e.target.value)}
+            />
+          </Field>
+          {(
+            [
+              ['aiFee', 'AI利用料（定額・円）'],
+              ['travelCost', '交通費（円）'],
+              ['pointRate', 'ポイント単価（円 / pt）'],
+              ['variableCap', '変動費の上限（円・上限なしは100,000,000）'],
+            ] as const
+          ).map(([key, label]) => (
+            <Field key={key} label={label}>
+              <input
+                type="number"
+                required
+                min={0}
+                max={100000000}
+                step={1}
+                value={Number.isNaN(item[key]) ? '' : item[key]}
+                onChange={(e) => setItem({ ...item, [key]: e.target.valueAsNumber })}
+              />
+            </Field>
+          ))}
+        </div>
+        <p>
+          現在の月額AI利用料：
+          {yen(state.aiFeeSettings.find((s) => s.id === item.userId)?.monthlyFee ?? 0)}
+          （本人への支払いに加算）
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || working}
+          onClick={() =>
+            setItem({
+              ...item,
+              aiFee: state.aiFeeSettings.find((s) => s.id === item.userId)?.monthlyFee ?? 0,
+            })
+          }
+        >
+          月額AI利用料を明細に反映
+        </Button>
+        <p>
+          対象期間の承認済み交通費：
+          {yen(
+            approvedTravelTotal(state.travelClaims, item.userId, item.periodStart, item.periodEnd),
+          )}
+          （承認済みのみ）
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || working}
+          onClick={() =>
+            setItem({
+              ...item,
+              travelCost: approvedTravelTotal(
+                state.travelClaims,
+                item.userId,
+                item.periodStart,
+                item.periodEnd,
+              ),
+            })
+          }
+        >
+          承認済み交通費を明細に反映
+        </Button>
+        <p>
+          反映ボタンで交通費欄を置き換えます。交通費の承認後は再度反映し、明細を保存してください。
+        </p>
+        <p>
+          作業報酬（ポイント計算）＝ 対象期間のポイント × 単価（上限まで）。ポイントは、週ごとの点数
+          （100点満点）とその他加算、以前の中工程の承認ポイントの合計です。
+        </p>
+        {result && (
+          <div aria-label="支払明細プレビュー">
+            <p>
+              {breakdown(state.pointAwards, item)}＝ {result.points} pt
+            </p>
+            <p>
+              ポイント計算額：{yen(result.rawVariable)}（{result.points} pt × {yen(item.pointRate)}
+              ）→ 上限適用後 {yen(result.variable)}
+            </p>
+            <p>
+              採用する作業報酬：{yen(result.workAmount)}（
+              {hasManualAmount(item) ? '手動設定' : 'ポイント計算'}）
+            </p>
+            {initial.calculation && initial.calculation.points !== result.points && (
               <p>
-                保存時点の獲得は{initial.calculation.earned ?? initial.calculation.points} ptです。
-                再保存すると現在の{result.earned ?? result.points} ptで明細を更新します。
+                保存時点は{initial.calculation.points} ptです。再保存すると現在の{result.points} pt
+                で明細を更新します。
               </p>
             )}
-          <p>
-            <strong>支払合計：{yen(result.total)}</strong>
-          </p>
+            <p>
+              <strong>支払合計：{yen(result.total)}</strong>
+            </p>
+          </div>
+        )}
+        <Notice text={error || message} />
+        <div className="form-actions">
+          <Button type="submit" value="save" disabled={busy || working || !!error}>
+            明細を保存
+          </Button>
+          <Button
+            type="submit"
+            value="word"
+            variant="outline"
+            disabled={busy || working || !!error}
+          >
+            保存してWord出力
+          </Button>
         </div>
+      </form>
+    </>
+  );
+}
+function breakdown(awards: PointAward[], item: PaymentStatement) {
+  const mine = awards.filter(
+    (a) =>
+      a.userId === item.userId &&
+      awardDate(a) >= item.periodStart &&
+      awardDate(a) <= item.periodEnd,
+  );
+  const sum = (pick: (a: PointAward) => boolean) =>
+    mine.filter(pick).reduce((total, a) => total + a.points, 0);
+  const weeks = mine.filter((a) => a.source === 'weekly').length;
+  const parts = [
+    `週ごとの点数 ${sum((a) => a.source === 'weekly')} pt（${weeks}週）`,
+    `その他加算 ${sum((a) => a.source === 'extra')} pt`,
+  ];
+  const legacy = sum((a) => !a.source);
+  if (legacy) parts.push(`中工程の承認ポイント ${legacy} pt`);
+  return parts.join(' ＋ ') + ' ';
+}
+/** 明細を作るときに、各週の週報を見ながら100点満点で採点し、その他加算を付けます。 */
+function WeeklyScoring({ userId, start, end }: { userId: string; start: string; end: string }) {
+  const { state } = useStore();
+  const weeks = weeksIn(start, end).filter((w) => w >= weeklyStart && w <= weeklyEnd);
+  const extraMonth = start.endsWith('-01') ? start.slice(0, 7) : null;
+  const name = state.users.find((u) => u.id === userId)?.name ?? '';
+  return (
+    <section className="detail-section" aria-label="週ごとの採点">
+      <h3>
+        {name}の週ごとの採点（{weekMaxPoints}点満点）
+      </h3>
+      <p className="help-text">
+        対象期間に月曜日がある週です。週報を見ながら点数を付けて保存すると、下の明細に反映されます。
+      </p>
+      {weeks.length ? (
+        weeks.map((week) => {
+          const award = state.pointAwards.find((a) => a.id === weeklyAwardId(userId, week));
+          return (
+            <ScoreRow
+              key={`${week}-${award?.points}-${award?.note}`}
+              userId={userId}
+              week={week}
+              initialPoints={award?.points ?? null}
+              initialNote={award?.note ?? ''}
+            />
+          );
+        })
+      ) : (
+        <p>この期間に採点する週はありません。</p>
       )}
-      <Notice text={error || message} />
-      <div className="form-actions">
-        <Button type="submit" value="save" disabled={busy || working || !!error}>
-          明細を保存
-        </Button>
-        <Button type="submit" value="word" variant="outline" disabled={busy || working || !!error}>
-          保存してWord出力
-        </Button>
+      {extraMonth ? (
+        <ExtraRow
+          key={`${extraMonth}-${state.pointAwards.find((a) => a.id === extraAwardId(userId, extraMonth))?.points}`}
+          userId={userId}
+          month={extraMonth}
+        />
+      ) : (
+        <p className="help-text">その他加算は、月初から始まる期間のときに入力できます。</p>
+      )}
+    </section>
+  );
+}
+function ScoreRow({
+  userId,
+  week,
+  initialPoints,
+  initialNote,
+}: {
+  userId: string;
+  week: string;
+  initialPoints: number | null;
+  initialNote: string;
+}) {
+  const { state, act, busy } = useStore();
+  const report = state.weeklyReports.find((r) => r.userId === userId && r.weekStart === week);
+  const status = weeklyStatus(week, report);
+  const [points, setPoints] = useState<number>(initialPoints ?? 0);
+  const [note, setNote] = useState(initialNote);
+  const [message, setMessage] = useState('');
+  const save = async () => {
+    setMessage('');
+    try {
+      await act({ type: 'weeklyAward', payload: { userId, weekStart: week, points, note } });
+      setMessage('保存しました。');
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+  return (
+    <div className="detail-section" data-testid={`score-${week}`}>
+      <strong>
+        {week} 〜 {format(addDays(jstDate(week), 6), 'yyyy-MM-dd')}
+      </strong>
+      <span className="muted"> · 週報：{status.label}</span>
+      {initialPoints !== null && <span className="muted"> · 採点済み {initialPoints} pt</span>}
+      <details>
+        <summary>週報を見る</summary>
+        {report ? (
+          weeklyFields.map(([key, label]) => (
+            <div className="report-read" key={key}>
+              <h4>{label}</h4>
+              <p className="prewrap">{report[key] || '—'}</p>
+            </div>
+          ))
+        ) : (
+          <p>この週の週報はありません。</p>
+        )}
+      </details>
+      <div className="form-grid">
+        <Field label={`${week}の週の点数（0〜${weekMaxPoints}）`}>
+          <input
+            aria-label={`${week}の週の点数`}
+            type="number"
+            min={0}
+            max={weekMaxPoints}
+            step={1}
+            value={Number.isNaN(points) ? '' : points}
+            onChange={(e) => setPoints(e.target.valueAsNumber)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </Field>
+        <Field label="成果物・判断の理由">
+          <input
+            aria-label={`${week}の週の理由`}
+            maxLength={2000}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </Field>
       </div>
-    </form>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={save}>
+        この週の点数を保存
+      </Button>
+      <Notice text={message} />
+    </div>
+  );
+}
+function ExtraRow({ userId, month }: { userId: string; month: string }) {
+  const { state, act, busy } = useStore();
+  const saved = state.pointAwards.find((a) => a.id === extraAwardId(userId, month));
+  const [points, setPoints] = useState<number>(saved?.points ?? 0);
+  const [note, setNote] = useState(saved?.note ?? '');
+  const [message, setMessage] = useState('');
+  const save = async () => {
+    setMessage('');
+    try {
+      await act({ type: 'extraAward', payload: { userId, month, points, note } });
+      setMessage('保存しました。');
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+  return (
+    <div className="detail-section" data-testid="score-extra">
+      <strong>{month}のその他加算</strong>
+      <span className="muted"> · 週報以外の分を、自由な点数で加算します</span>
+      <div className="form-grid">
+        <Field label="その他加算の点数（pt）">
+          <input
+            aria-label="その他加算の点数"
+            type="number"
+            min={0}
+            max={1000000}
+            step={1}
+            value={Number.isNaN(points) ? '' : points}
+            onChange={(e) => setPoints(e.target.valueAsNumber)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </Field>
+        <Field label="加算の内容・理由">
+          <input
+            aria-label="その他加算の理由"
+            maxLength={2000}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </Field>
+      </div>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={save}>
+        その他加算を保存
+      </Button>
+      <Notice text={message} />
+    </div>
   );
 }
 

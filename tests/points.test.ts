@@ -1,157 +1,47 @@
 import { describe, it, expect } from 'vitest';
 import { transition, type Action, type PointAward, type State } from '../src/lib/domain';
-import { pointFlow, wholeMonth } from '../src/lib/points';
+import { awardDate, weeksIn } from '../src/lib/points';
 import { calculatePayment, type PaymentStatement } from '../src/lib/payment';
+import { monthlySettlement } from '../src/lib/settlement';
 import { createSeed } from '../src/lib/seed';
 
-const award = (awardedAt: string, points: number, userId = 'demo-aoki'): PointAward => ({
-  id: `${userId}_${awardedAt}_${points}`,
-  missionId: '',
-  userId,
-  points,
-  awardedAt,
-  approvedBy: 'demo-owner',
-});
-const withSettings = (caps: Record<string, number>, awards: PointAward[]): State => ({
-  ...createSeed(),
-  pointAwards: awards,
-  monthlySettings: Object.entries(caps).map(([id, cap]) => ({ id, cap })),
-});
+const run = (s: State, action: Action, who: string) =>
+  transition(
+    s,
+    action,
+    s.users.find((u) => u.id === who)!,
+  );
+const base = () => {
+  const s = createSeed();
+  s.pointAwards = [];
+  s.users.find((u) => u.id === 'demo-sato')!.role = 'LEADER';
+  return s;
+};
+const weekly = { userId: 'demo-aoki', weekStart: '2026-09-21', points: 80, note: '手順書を提出' };
 
-describe('monthly point flow', () => {
-  it('pays up to the monthly cap and carries the excess forward until it fits', () => {
-    const s = withSettings({ '2026-09': 100, '2026-10': 150, '2026-11': 200 }, [
-      award('2026-09-10T00:00:00Z', 250),
-      award('2026-10-10T00:00:00Z', 20),
-      award('2026-11-10T00:00:00Z', 10),
+describe('weeks in a period', () => {
+  it('lists the Mondays inside the period, boundaries included', () => {
+    expect(weeksIn('2026-09-01', '2026-09-30')).toEqual([
+      '2026-09-07',
+      '2026-09-14',
+      '2026-09-21',
+      '2026-09-28',
     ]);
-    expect(pointFlow(s, 'demo-aoki', '2026-09')).toMatchObject({
-      carriedIn: 0,
-      earned: 250,
-      payable: 100,
-      carryOut: 150,
-    });
-    expect(pointFlow(s, 'demo-aoki', '2026-10')).toMatchObject({
-      carriedIn: 150,
-      earned: 20,
-      cap: 150,
-      payable: 150,
-      carryOut: 20,
-    });
-    expect(pointFlow(s, 'demo-aoki', '2026-11')).toMatchObject({
-      carriedIn: 20,
-      earned: 10,
-      cap: 200,
-      payable: 30,
-      carryOut: 0,
-    });
-  });
-  it('inherits the latest cap for months without a setting, and has no cap before the first setting', () => {
-    const s = withSettings({ '2026-10': 100 }, [
-      award('2026-09-10T00:00:00Z', 500),
-      award('2026-11-10T00:00:00Z', 300),
+    expect(weeksIn('2026-10-01', '2026-10-31')).toEqual([
+      '2026-10-05',
+      '2026-10-12',
+      '2026-10-19',
+      '2026-10-26',
     ]);
-    expect(pointFlow(s, 'demo-aoki', '2026-09')).toMatchObject({
-      cap: null,
-      payable: 500,
-      carryOut: 0,
-    });
-    expect(pointFlow(s, 'demo-aoki', '2026-11')).toMatchObject({
-      cap: 100,
-      carriedIn: 0,
-      carryOut: 200,
-    });
-    expect(pointFlow(s, 'demo-aoki', '2026-12')).toMatchObject({
-      cap: 100,
-      carriedIn: 200,
-      payable: 100,
-      carryOut: 100,
-    });
-  });
-  it('applies per-person override and add-on to the cap', () => {
-    const s = withSettings({ '2026-09': 100 }, [award('2026-09-10T00:00:00Z', 250)]);
-    s.memberMonthSettings = [
-      {
-        id: 'demo-aoki_2026-09',
-        userId: 'demo-aoki',
-        month: '2026-09',
-        capOverride: 120,
-        extra: 30,
-      },
-    ];
-    expect(pointFlow(s, 'demo-aoki', '2026-09')).toMatchObject({
-      cap: 150,
-      payable: 150,
-      carryOut: 100,
-    });
-    expect(pointFlow(s, 'demo-tanaka', '2026-09')).toMatchObject({ cap: 100 });
-  });
-  it('recognises only whole calendar months', () => {
-    expect(wholeMonth('2026-09-01', '2026-09-30')).toBe('2026-09');
-    expect(wholeMonth('2027-02-01', '2027-02-28')).toBe('2027-02');
-    expect(wholeMonth('2026-09-02', '2026-09-30')).toBeNull();
-    expect(wholeMonth('2026-09-01', '2026-10-31')).toBeNull();
+    expect(weeksIn('2026-09-07', '2026-09-07')).toEqual(['2026-09-07']);
+    expect(weeksIn('2026-09-08', '2026-09-13')).toEqual([]);
   });
 });
 
-describe('payment with carryover', () => {
-  const item: PaymentStatement = {
-    id: 'demo-aoki_2026-10-01_2026-10-31',
-    userId: 'demo-aoki',
-    periodStart: '2026-10-01',
-    periodEnd: '2026-10-31',
-    aiFee: 0,
-    travelCost: 0,
-    pointRate: 999,
-    variableCap: 999,
-  };
-  it('freezes earned, carried-in and carried-out, and ignores a client-supplied rate or cap', () => {
-    const s = withSettings({ '2026-09': 100, '2026-10': 150 }, [
-      award('2026-09-10T00:00:00Z', 250),
-      award('2026-10-10T00:00:00Z', 20),
-    ]);
-    const owner = s.users.find((u) => u.role === 'OWNER')!;
-    const saved = transition(s, { type: 'payment', payload: { item } }, owner);
-    expect(saved.paymentStatements[0]).toMatchObject({
-      pointRate: 1,
-      variableCap: 150,
-      calculation: {
-        points: 170,
-        earned: 20,
-        carriedIn: 150,
-        carryOut: 20,
-        workAmount: 150,
-        total: 150,
-      },
-    });
-    expect(calculatePayment(item, s.pointAwards, s)).toMatchObject({
-      workAmount: 150,
-      carryOut: 20,
-    });
-  });
-});
-
-describe('weekly awards and monthly settings', () => {
-  const run = (s: State, action: Action, who: string) =>
-    transition(
-      s,
-      action,
-      s.users.find((u) => u.id === who)!,
-    );
-  const base = () => {
-    const s = createSeed();
-    s.users.find((u) => u.id === 'demo-sato')!.role = 'LEADER';
-    return s;
-  };
-  const payload = {
-    userId: 'demo-aoki',
-    weekStart: '2026-09-21',
-    points: 80,
-    note: '手順書を提出',
-  };
-  it('lets LEADER and management award, keeps the first award date, and rejects TEAM and self-awards', () => {
+describe('weekly scores (100 points max) and other additions', () => {
+  it('lets LEADER and management score, keeps the first award time, and refuses TEAM and self-scoring', () => {
     const s = base();
-    const first = run(s, { type: 'weeklyAward', payload }, 'demo-sato');
+    const first = run(s, { type: 'weeklyAward', payload: weekly }, 'demo-sato');
     const a = first.pointAwards.find((x) => x.id === 'weekly_demo-aoki_2026-09-21')!;
     expect(a).toMatchObject({
       points: 80,
@@ -162,46 +52,129 @@ describe('weekly awards and monthly settings', () => {
     });
     const edited = run(
       first,
-      { type: 'weeklyAward', payload: { ...payload, points: 90 } },
+      { type: 'weeklyAward', payload: { ...weekly, points: 100 } },
       'demo-owner',
     );
     const b = edited.pointAwards.filter((x) => x.id === a.id);
     expect(b).toHaveLength(1);
-    expect(b[0]).toMatchObject({ points: 90, approvedBy: 'demo-owner', awardedAt: a.awardedAt });
-    expect(() => run(s, { type: 'weeklyAward', payload }, 'demo-tanaka')).toThrow();
+    expect(b[0]).toMatchObject({ points: 100, approvedBy: 'demo-owner', awardedAt: a.awardedAt });
+    expect(() => run(s, { type: 'weeklyAward', payload: weekly }, 'demo-tanaka')).toThrow();
     expect(() =>
-      run(s, { type: 'weeklyAward', payload: { ...payload, userId: 'demo-sato' } }, 'demo-sato'),
+      run(s, { type: 'weeklyAward', payload: { ...weekly, userId: 'demo-sato' } }, 'demo-sato'),
     ).toThrow();
     for (const change of [
       { weekStart: '2026-09-22' },
       { points: -1 },
       { points: 1.5 },
-      { points: 1000001 },
+      { points: 101 },
       { userId: 'nobody' },
     ])
       expect(() =>
-        run(s, { type: 'weeklyAward', payload: { ...payload, ...change } }, 'demo-sato'),
+        run(s, { type: 'weeklyAward', payload: { ...weekly, ...change } }, 'demo-sato'),
       ).toThrow();
   });
-  it('restricts monthly settings to management and removes empty personal settings', () => {
+  it('lets only management add free "other" points, one per person and month', () => {
     const s = base();
-    const cap = { type: 'monthSetting' as const, payload: { month: '2026-09', cap: 300 } };
-    expect(() => run(s, cap, 'demo-sato')).toThrow();
-    const next = run(s, cap, 'demo-owner');
-    expect(next.monthlySettings).toEqual([{ id: '2026-09', cap: 300 }]);
-    expect(() => run(s, { ...cap, payload: { month: '2026-13', cap: 1 } }, 'demo-owner')).toThrow();
-    const personal = {
-      type: 'memberMonthSetting' as const,
-      payload: { userId: 'demo-aoki', month: '2026-09', capOverride: null, extra: 50 },
+    const extra = {
+      type: 'extraAward' as const,
+      payload: { userId: 'demo-aoki', month: '2026-09', points: 450, note: '追加調査' },
     };
-    const set = run(next, personal, 'demo-owner');
-    expect(set.memberMonthSettings).toHaveLength(1);
-    const cleared = run(
-      set,
-      { ...personal, payload: { ...personal.payload, extra: 0 } },
+    expect(() => run(s, extra, 'demo-sato')).toThrow();
+    const next = run(s, extra, 'demo-owner');
+    expect(next.pointAwards).toHaveLength(1);
+    expect(next.pointAwards[0]).toMatchObject({
+      id: 'extra_demo-aoki_2026-09',
+      source: 'extra',
+      countedOn: '2026-09-01',
+      points: 450,
+    });
+    const edited = run(
+      next,
+      { ...extra, payload: { ...extra.payload, points: 600 } },
       'demo-owner',
     );
-    expect(cleared.memberMonthSettings).toHaveLength(0);
-    expect(() => run(next, personal, 'demo-sato')).toThrow();
+    expect(edited.pointAwards).toHaveLength(1);
+    expect(edited.pointAwards[0].points).toBe(600);
+    for (const change of [
+      { month: '2026-13' },
+      { points: -1 },
+      { points: 1000001 },
+      { userId: 'x' },
+    ])
+      expect(() =>
+        run(s, { ...extra, payload: { ...extra.payload, ...change } }, 'demo-owner'),
+      ).toThrow();
+  });
+});
+
+describe('payment at 100 yen per point', () => {
+  const item: PaymentStatement = {
+    id: 'demo-aoki_2026-09-01_2026-09-30',
+    userId: 'demo-aoki',
+    periodStart: '2026-09-01',
+    periodEnd: '2026-09-30',
+    aiFee: 0,
+    travelCost: 0,
+    pointRate: 100,
+    variableCap: 100000000,
+  };
+  const award = (over: Partial<PointAward>): PointAward => ({
+    id: 'x',
+    missionId: '',
+    userId: 'demo-aoki',
+    points: 0,
+    awardedAt: '2026-10-02T00:00:00.000Z',
+    approvedBy: 'demo-owner',
+    ...over,
+  });
+  it('counts a week by its Monday and extra points by their month, even when scored after the month ends', () => {
+    const awards = [
+      award({ id: 'w1', points: 100, weekStart: '2026-09-28', source: 'weekly' }),
+      award({ id: 'w2', points: 70, weekStart: '2026-10-05', source: 'weekly' }),
+      award({ id: 'e1', points: 50, countedOn: '2026-09-01', source: 'extra' }),
+      award({
+        id: 'o',
+        points: 999,
+        userId: 'demo-tanaka',
+        weekStart: '2026-09-07',
+        source: 'weekly',
+      }),
+    ];
+    expect(awards.map(awardDate)).toEqual(['2026-09-28', '2026-10-05', '2026-09-01', '2026-09-07']);
+    expect(calculatePayment(item, awards)).toMatchObject({
+      points: 150,
+      rawVariable: 15000,
+      workAmount: 15000,
+      total: 15000,
+    });
+  });
+  it('freezes the saved points and includes them in the monthly settlement', () => {
+    const s = base();
+    let state = run(s, { type: 'weeklyAward', payload: weekly }, 'demo-sato');
+    state = run(
+      state,
+      {
+        type: 'weeklyAward',
+        payload: { userId: 'demo-aoki', weekStart: '2026-09-28', points: 90, note: '' },
+      },
+      'demo-owner',
+    );
+    state = run(
+      state,
+      {
+        type: 'extraAward',
+        payload: { userId: 'demo-aoki', month: '2026-09', points: 30, note: '' },
+      },
+      'demo-owner',
+    );
+    const saved = run(state, { type: 'payment', payload: { item } }, 'demo-owner');
+    expect(saved.paymentStatements[0].calculation).toMatchObject({
+      points: 200,
+      workAmount: 20000,
+      total: 20000,
+    });
+    const row = monthlySettlement(saved, '2026-09').find((r) => r.person.id === 'demo-aoki')!;
+    expect(row.points).toBe(200);
+    expect(row.issues).not.toContain('保存後にポイント変更あり');
   });
 });

@@ -173,8 +173,6 @@ export function initialProject(): State {
     paymentStatements: [],
     paymentRevisions: [],
     aiFeeSettings: [],
-    monthlySettings: [],
-    memberMonthSettings: [],
     travelClaims: [],
     travelDeclarations: [],
     travelTemplates: [],
