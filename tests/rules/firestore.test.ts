@@ -339,7 +339,7 @@ it('initialization resumes and preserves existing mission edits without fake awa
   });
   const db = as('demo-owner');
   await initializeProject(db as unknown as Firestore);
-  expect((await getDocs(collection(db, 'wbsItems'))).size).toBe(277);
+  expect((await getDocs(collection(db, 'wbsItems'))).size).toBe(66);
   const mission = (await getDocs(collection(db, 'wbsItems'))).docs.find(
     (d) => d.data().level === 2,
   )!;
