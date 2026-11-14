@@ -9,6 +9,7 @@ import { format, jstDate } from '@/lib/time';
 import { travelStatusLabels, travelTotal } from '@/lib/travel';
 import { monthlySettlement, monthPeriod, teamPointProgress } from '@/lib/settlement';
 import { validPaymentDate } from '@/lib/payment';
+import { pointYen, rewardStatusLabels, usesTerms } from '@/lib/rewards';
 import { Field, Modal, Notice } from './ui/primitives';
 import { Button } from './ui/button';
 import { TravelReview } from './travel-review';
@@ -32,6 +33,11 @@ export function MonthlyManagement() {
   const detail = people.find((r) => r.person.id === selected);
   const total = scoped.reduce((sum, r) => sum + (r.result?.total ?? 0), 0);
   const pending = scoped.filter((r) => r.issues.length > 0).length;
+  const termsMonth = usesTerms(month);
+  // 確認待ちの提出は、月に関係なく全件を表示します（承認待ちのまま埋もれないようにするため）。
+  const awaiting = state.rewardSubmissions
+    .filter((x) => x.status === 'SUBMITTED')
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 
   return (
     <>
@@ -98,6 +104,28 @@ export function MonthlyManagement() {
             <small>承認待ち・下書き・不承認は含みません</small>
           </div>
         </div>
+        <section className="detail-section" aria-label="確認待ちの提出">
+          <h3>確認待ちの提出（全期間） · {awaiting.length}件</h3>
+          {awaiting.length ? (
+            <ul>
+              {awaiting.map((x) => {
+                const term = state.rewardTerms.find((t) => t.id === x.termId);
+                return (
+                  <li key={x.id}>
+                    {state.users.find((u) => u.id === x.userId)?.name} · {term?.wbsCode}{' '}
+                    {term?.missionTitle} · 提出 {format(x.submittedAt, 'M/d HH:mm')}
+                    （計上月 {x.submittedAt && format(x.submittedAt, 'yyyy-MM')}）
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p>確認待ちの提出はありません。</p>
+          )}
+          <p className="help-text">
+            承認は「報酬条件」タブで行います。月をまたいでも、未承認の提出はここに残ります。
+          </p>
+        </section>
         <div className="settlement-filters">
           <Field label="精算の表示対象">
             <select value={scope} onChange={(e) => setScope(e.target.value)}>
@@ -121,11 +149,13 @@ export function MonthlyManagement() {
             <thead>
               <tr>
                 <th scope="col">メンバー</th>
+                {termsMonth && <th scope="col">固定委託料</th>}
                 <th scope="col">確定ポイント</th>
-                <th scope="col">作業報酬</th>
+                <th scope="col">{termsMonth ? '変動委託料' : '作業報酬'}</th>
                 <th scope="col">AI利用料</th>
                 <th scope="col">交通費</th>
                 <th scope="col">支払合計</th>
+                {termsMonth && <th scope="col">明細・支払い</th>}
                 <th scope="col">確認すること</th>
               </tr>
             </thead>
@@ -142,10 +172,32 @@ export function MonthlyManagement() {
                     </button>
                     {!r.person.active && <small>（無効）</small>}
                   </th>
-                  <td>{r.points} pt</td>
+                  {termsMonth && (
+                    <td>
+                      {yen(r.result?.fixedFee ?? r.fixedFee)}
+                      {!r.statement && <small className="cell-note">前回の額（未発行）</small>}
+                    </td>
+                  )}
                   <td>
-                    {r.result ? yen(r.result.workAmount) : '未設定'}
-                    {r.statement && (
+                    {r.points} pt
+                    {termsMonth &&
+                      r.statement &&
+                      r.statement.calculation?.points !== r.livePoints && (
+                        <small className="cell-note">現在 {r.livePoints} pt</small>
+                      )}
+                  </td>
+                  <td>
+                    {termsMonth
+                      ? yen(r.result ? r.result.variable : r.livePoints * pointYen)
+                      : r.result
+                        ? yen(r.result.workAmount)
+                        : '未設定'}
+                    {termsMonth && (
+                      <small className="cell-note">
+                        {r.points}pt × {pointYen}円
+                      </small>
+                    )}
+                    {!termsMonth && r.statement && (
                       <small className="cell-note">
                         {r.statement.amountMode === 'manual' && r.statement.manualAmount != null
                           ? r.statement.roleAtSave === 'LEADER'
@@ -167,6 +219,18 @@ export function MonthlyManagement() {
                     {r.noTravel && <small className="cell-note">交通費なし申告済み</small>}
                   </td>
                   <td className="settlement-total">{r.result ? yen(r.result.total) : '—'}</td>
+                  {termsMonth && (
+                    <td>
+                      {r.statement ? `発行済み（第${r.statement.revision ?? 1}版）` : '明細未発行'}
+                      <small className="cell-note">
+                        {r.paymentState?.status === 'PAID'
+                          ? `支払済み ${format(r.paymentState.paidAt ?? r.paymentState.updatedAt, 'M/d')}`
+                          : r.statement
+                            ? '未払い'
+                            : '—'}
+                      </small>
+                    </td>
+                  )}
                   <td>
                     <div className="settlement-status">
                       {r.issues.length ? (
@@ -190,7 +254,10 @@ export function MonthlyManagement() {
         )}
         <p className="help-text">
           {start} 〜 {end}
-          （日本時間・月末締め）。確定ポイントは承認日で集計します。支払合計は保存時点の金額で表示し（旧形式の明細は現在のポイントで計算）、明細未作成の人は含みません。
+          （日本時間・月末締め、翌月15日払い）。
+          {termsMonth
+            ? `確定ポイントは「提出日（日本時間）の月」に計上します（承認日では動きません）。1pt＝${pointYen}円・税込。支払合計は発行時点の金額で表示し、明細未発行の人は含みません。ポイントが未確定の分は「確認待ち」「差し戻し」「未提出」として別に表示します。`
+            : '確定ポイントは旧方式の記録（週・月で集計）です。支払合計は保存時点の金額で表示し（旧形式の明細は現在のポイントで計算）、明細未作成の人は含みません。'}
         </p>
       </AccordionCard>
       <AccordionCard title="交通費の月別申請状況" className="weekly-matrix">
@@ -304,7 +371,34 @@ export function MonthlyManagement() {
               </ul>
             </div>
           )}
-          <section className="detail-section">
+          {detail.termsMonth && (
+            <section className="detail-section">
+              <h3>確定ポイントの内訳（報酬条件） · {detail.livePoints} pt</h3>
+              {detail.lines.map((l) => (
+                <p key={l.refId}>
+                  {l.kind === 'correction' ? '訂正：' : ''}
+                  {l.wbsCode} {l.missionTitle}（版{l.termVersion}） · {l.points} pt · 計上月{' '}
+                  {l.countedMonth}
+                  {l.reason ? ` · ${l.reason}` : ''}
+                </p>
+              ))}
+              {!detail.lines.length && <p>この月に確定したポイントはありません。</p>}
+              <h3>未確定の条件</h3>
+              {detail.openRewards.filter((x) => x.status !== 'DRAFT').length ? (
+                detail.openRewards
+                  .filter((x) => x.status !== 'DRAFT')
+                  .map(({ term, status }) => (
+                    <p key={term.id}>
+                      {term.wbsCode} {term.missionTitle} · {rewardStatusLabels[status]} ·{' '}
+                      {(term.proposed ?? term.effective)?.points}pt
+                    </p>
+                  ))
+              ) : (
+                <p>未確定の条件はありません。</p>
+              )}
+            </section>
+          )}
+          <section className="detail-section" hidden={detail.termsMonth}>
             <h3>現在の確定ポイントの内訳 · {detail.livePoints} pt</h3>
             {detail.awards.map((a) => {
               const m = state.wbsItems.find((m) => m.id === a.missionId);

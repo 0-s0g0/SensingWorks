@@ -163,6 +163,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }
   // Team sees only its own travel records and no management payment documents.
+  // 報酬条件・提出・コメントは LEADER と管理者が全件、それ以外は自分の分だけ（Firestoreルールと同じ）。
+  const reviewer = canManage(user) || user.role === 'LEADER';
+  const mine = <T extends { userId: string }>(rows: T[]) =>
+    rows.filter((r) => r.userId === user.id);
   const visible = {
     ...state,
     users: [...state.users].sort(compareUsers),
@@ -175,6 +179,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           aiFeeSettings: [],
           travelDeclarations: state.travelDeclarations.filter((d) => d.userId === user.id),
           travelClaims: state.travelClaims.filter((c) => c.userId === user.id),
+          rewardLedger: mine(state.rewardLedger),
+          rewardCorrections: mine(state.rewardCorrections),
+          paymentStates: mine(state.paymentStates),
+        }
+      : {}),
+    ...(!reviewer
+      ? {
+          rewardTerms: mine(state.rewardTerms),
+          rewardSubmissions: mine(state.rewardSubmissions),
+          rewardComments: mine(state.rewardComments),
         }
       : {}),
   };

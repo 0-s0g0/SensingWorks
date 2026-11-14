@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 const team = '青木 海斗 / Team',
   owner = '高橋 直樹 / Owner';
-test('collaborative report → independent Owner point and cash allocation → cumulative results', async ({
+test('collaborative report → Owner confirms completion without awarding points → results unchanged', async ({
   page,
 }) => {
   await page.goto('/wbs/#mission-2-2');
@@ -24,18 +24,14 @@ test('collaborative report → independent Owner point and cash allocation → c
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByLabel('デモユーザー切替').selectOption({ label: owner });
   await page.goto('/wbs/#mission-2-2');
-  await page.getByLabel('青木 海斗 最終ポイント').fill('50');
-  await expect(page.getByText('10pt超過')).toBeVisible();
-  await expect(page.getByRole('button', { name: '承認して完了' })).toBeDisabled();
-  await page.getByLabel('佐藤 蓮 最終ポイント').fill('20');
-  await page.getByRole('button', { name: '承認して完了' }).click();
-  await expect(page.getByRole('dialog')).toContainText('確定ポイント');
-  await expect(page.getByRole('dialog')).toContainText('¥4,000');
+  // 工程の完了確認だけで、ポイントは付与されない（ポイントは報酬条件の承認で確定する）。
+  await expect(page.getByLabel('青木 海斗 最終ポイント')).toHaveCount(0);
+  await page.getByRole('button', { name: '工程の完了を確認' }).click();
+  await expect(page.getByRole('dialog')).toContainText('完了');
   await page.getByRole('button', { name: '閉じる', exact: true }).click();
   await page.getByLabel('デモユーザー切替').selectOption({ label: team });
   await page.goto('/profile');
-  await expect(page.getByRole('row').filter({ hasText: '青木 海斗' })).toContainText('280pt');
-  await expect(page.getByRole('row').filter({ hasText: '田中 美咲' })).toContainText('30pt');
+  await expect(page.getByRole('row').filter({ hasText: '青木 海斗' })).toContainText('230pt');
 });
 test('final navigation, no legacy pages or money for Team; all current work on home', async ({
   page,
@@ -43,7 +39,7 @@ test('final navigation, no legacy pages or money for Team; all current work on h
   await page.goto('/');
   await expect(
     page.getByRole('navigation', { name: 'メインナビゲーション' }).getByRole('link'),
-  ).toHaveCount(5);
+  ).toHaveCount(7);
   await expect(
     page.getByRole('heading', { name: '自分の担当ミッション', exact: true }),
   ).toBeVisible();
@@ -61,7 +57,7 @@ test('final navigation, no legacy pages or money for Team; all current work on h
   await page.getByLabel('デモユーザー切替').selectOption({ label: owner });
   await expect(
     page.getByRole('navigation', { name: 'メインナビゲーション' }).getByRole('link'),
-  ).toHaveCount(6);
+  ).toHaveCount(8);
   await page.getByRole('link', { name: '管理', exact: true }).click();
   await expect(page.locator('main')).toContainText('¥10,000');
 });

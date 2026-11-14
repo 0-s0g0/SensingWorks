@@ -56,7 +56,9 @@ export function wbsCsv(state: State) {
     ],
   ];
   const name = (id: string) => state.users.find((u) => u.id === id)?.name ?? id;
-  const ordered = [...state.wbsItems].sort((a, b) =>
+  // アーカイブした工程は、他の画面と同じく出力しません。
+  const live = state.wbsItems.filter((i) => !i.archived);
+  const ordered = [...live].sort((a, b) =>
     a.wbsCode.localeCompare(b.wbsCode, 'en', { numeric: true }),
   );
   for (const item of ordered) {
@@ -64,7 +66,7 @@ export function wbsCsv(state: State) {
     const mission = item.level === 2 ? item : undefined;
     const phase = item.level === 1 ? item : state.wbsItems.find((p) => p.id === mission?.parentId);
     const status = effectiveStatus(item, state.wbsItems);
-    const children = state.wbsItems.filter((c) => c.parentId === item.id);
+    const children = live.filter((c) => c.parentId === item.id);
     const done = children.filter((c) => c.status === 'COMPLETED').length;
     rows.push([
       ['', '大工程', '中工程'][item.level],

@@ -3144,3 +3144,27 @@ td .member-line {
 
 .travel-pending { background: #fff3cd; color: #745400; }
 .travel-rejected { background: #fbe6e6; color: #9c2929; }
+
+/* 報酬条件（rewards） */
+.reward-card { border:1px solid #dce7e3; border-radius:8px; padding:16px; margin:16px 0; background:#fff; }
+.reward-card-head { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
+.reward-card-head h3 { margin:0 0 4px; }
+.reward-status { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; background:#eef3f1; color:#345; white-space:nowrap; }
+.reward-awaiting_ack { background:#fff3cd; color:#745400; }
+.reward-revision { background:#fbe6e6; color:#9c2929; }
+.reward-awaiting_review { background:#e3eefc; color:#1d4f91; }
+.reward-confirmed { color:#17614e; }
+span.reward-confirmed { background:#e2f4ec; }
+p.reward-confirmed { margin:12px 0; }
+.term-grid { display:grid; grid-template-columns:120px 1fr; gap:6px 12px; margin:12px 0; font-size:14px; }
+.term-grid h4 { grid-column:1 / -1; margin:0; color:#17614e; }
+.term-grid dt { color:#6a7774; }
+.term-grid dd { margin:0; }
+.term-form { margin:12px 0; }
+.term-diff { display:grid; gap:8px; margin:8px 0; }
+.reward-history summary, .reward-card details > summary { cursor:pointer; color:#17614e; font-weight:600; }
+.reward-history ol { padding-left:20px; }
+.submission { border-left:3px solid #dce7e3; padding-left:12px; margin:12px 0; }
+.submission .comment { color:#456; }
+.reward-line-table td, .reward-line-table th { font-size:13px; }
+.check-row { display:flex; gap:8px; align-items:flex-start; margin:12px 0; font-size:14px; }

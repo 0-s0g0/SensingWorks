@@ -2,6 +2,8 @@
 import { WbsStructureEditor } from './wbs-structure-editor';
 import { canManage } from '@/lib/domain';
 import { isParticipant } from '@/lib/domain';
+import { startConfirmed } from '@/lib/rewards';
+import { MissionRewardTerms } from './rewards';
 import { useState } from 'react';
 import { useStore } from '@/lib/store';
 import {
@@ -11,7 +13,6 @@ import {
   distribute,
   effectiveStatus,
   integer,
-  validateAllocation,
   yen,
   uid,
 } from '@/lib/domain';
@@ -84,10 +85,22 @@ export function MissionPanel({ id, close }: { id: string; close: () => void }) {
             </div>
             <p className="prewrap">{m.description}</p>
             <People item={m} />
+            {involved &&
+              effectiveStatus(m, state.wbsItems) === 'ASSIGNED' &&
+              !startConfirmed(state, id, user.id) && (
+                <p className="help-text">
+                  着手するには、管理者が提示した報酬条件を確認する必要があります（「報酬」画面）。
+                </p>
+              )}
             <div className="panel-actions">
               {involved && effectiveStatus(m, state.wbsItems) === 'ASSIGNED' && (
                 <Button
-                  disabled={busy}
+                  disabled={busy || !startConfirmed(state, id, user.id)}
+                  title={
+                    startConfirmed(state, id, user.id)
+                      ? undefined
+                      : '報酬条件の確認が必要です。「報酬」画面で内容を確認してください。'
+                  }
                   onClick={async () => {
                     try {
                       await act({ type: 'start', payload: { missionId: id } });
@@ -170,9 +183,10 @@ export function MissionPanel({ id, close }: { id: string; close: () => void }) {
                 <p>まだ終了報告はありません。</p>
               )}
             </section>
-            {m.status === 'COMPLETED' && (
+            <MissionRewardTerms missionId={m.id} />
+            {m.status === 'COMPLETED' && Object.keys(m.finalPoints).length > 0 && (
               <section className="detail-section">
-                <h3>確定ポイント</h3>
+                <h3>確定ポイント（旧方式）</h3>
                 {m.assigneeIds.map((id) => (
                   <p key={id}>
                     {state.users.find((u) => u.id === id)?.name}{' '}
@@ -421,28 +435,15 @@ function AllocationInputs({
     </fieldset>
   );
 }
-function ReviewEditor({ item, report }: { item: WbsItem; report: CompletionReport }) {
-  const { state, act, busy } = useStore(),
-    reward = state.rewardPrivate.find((r) => r.id === item.id) ?? { totalAmount: 0 };
-  const [points, setPoints] = useState(
-      distribute(item.pointValue, item.assigneeIds, report.contributionShares),
-    ),
-    [amounts, setAmounts] = useState(
-      distribute(reward?.totalAmount ?? 0, item.assigneeIds, report.contributionShares),
-    ),
-    [comment, setComment] = useState(''),
+function ReviewEditor({ item }: { item: WbsItem; report: CompletionReport }) {
+  const { act, busy } = useStore();
+  const [comment, setComment] = useState(''),
     [message, setMessage] = useState('');
-
-  const valid =
-    Object.values(points).every(Number.isInteger) &&
-    Object.values(points).reduce((a, b) => a + b, 0) === item.pointValue &&
-    Object.values(amounts).every(Number.isInteger) &&
-    Object.values(amounts).reduce((a, b) => a + b, 0) === reward.totalAmount;
   const send = async (decision: string) => {
     try {
       await act({
         type: 'review',
-        payload: { missionId: item.id, decision, points, amounts, comment },
+        payload: { missionId: item.id, decision, comment },
       });
       setMessage('レビューを保存しました。');
     } catch (e) {
@@ -452,27 +453,11 @@ function ReviewEditor({ item, report }: { item: WbsItem; report: CompletionRepor
   return (
     <section className="review-panel">
       <h3>Ownerレビュー</h3>
-      <p>Team申告割合を参考に、最終配分を確定してください。</p>
+      <p>
+        工程の完了を確認します。ポイントはここでは付与されません。ポイントは、事前に提示した報酬条件への
+        成果提出を承認したときに、条件どおりに確定します（「報酬」画面）。
+      </p>
       <Notice text={message} />
-      <AllocationInputs
-        item={item}
-        values={points}
-        setValues={setPoints}
-        label="最終ポイント"
-        unit="pt"
-        total={item.pointValue}
-      />
-      <div className="private-panel">
-        <p>内部総報酬 {yen(reward.totalAmount)}</p>
-        <AllocationInputs
-          item={item}
-          values={amounts}
-          setValues={setAmounts}
-          label="内部実報酬"
-          unit="円"
-          total={reward.totalAmount}
-        />
-      </div>
       <Field label="レビューコメント">
         <textarea value={comment} onChange={(e) => setComment(e.target.value)} />
       </Field>
@@ -485,8 +470,8 @@ function ReviewEditor({ item, report }: { item: WbsItem; report: CompletionRepor
         <Button variant="outline" disabled={busy || !comment.trim()} onClick={() => send('revise')}>
           修正を依頼
         </Button>
-        <Button disabled={busy || !valid} onClick={() => send('approve')}>
-          承認して完了
+        <Button disabled={busy} onClick={() => send('approve')}>
+          工程の完了を確認
         </Button>
       </div>
     </section>

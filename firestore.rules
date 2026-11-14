@@ -10,6 +10,18 @@ service cloud.firestore {
    return signed() && (email in c.allowedEmails || email.split('@')[1] in c.allowedDomains);
   }
   function validInt(n) { return n is int && n >= 0 && n <= 100000000; }
+  function reviewer() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['LEADER','OWNER','ADMIN']; }
+  function participantUser(id) { return get(/databases/$(database)/documents/users/$(id)).data.active == true && get(/databases/$(database)/documents/users/$(id)).data.role != 'ADMIN'; }
+  // 日時はクライアントが書きますが、サーバー時刻の前後10分以内のISO文字列だけを受け付けます（日付の改ざん防止）。
+  function isoTs(t) { return timestamp.date(int(t[0:4]), int(t[5:7]), int(t[8:10])) + duration.value(int(t[11:13]), 'h') + duration.value(int(t[14:16]), 'm') + duration.value(int(t[17:19]), 's'); }
+  function nowIso(t) {
+   return t is string && t.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z')
+    && isoTs(t) > request.time - duration.value(10, 'm') && isoTs(t) < request.time + duration.value(10, 'm');
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + string(n); }
+  // 計上月：提出日時（日本時間）の月。新方式の開始月（2026-10）より前なら開始月。
+  function jstMonth(t) { let j = isoTs(t) + duration.value(9, 'h'); return string(j.year()) + '-' + pad2(j.month()); }
+  function countedMonth(t) { return jstMonth(t) < '2026-10' ? '2026-10' : jstMonth(t); }
   function nonEmpty(s) { return s is string && s.size() > 0 && s.size() <= 20000; }
   function url(s) { return s is string && (s == '' || s.matches('https?://[^\\s]+')); }
   function m(id) { return get(/databases/$(database)/documents/wbsItems/$(id)).data; }
@@ -33,7 +45,7 @@ service cloud.firestore {
    return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['startDate']) && validStart(request.resource.data) && (owner() || assigned(resource.data));
   }
   function basicWbs(d) {
-   return d.keys().hasOnly(['projectId','parentId','wbsCode','level','title','description','pointValue','status','deadline','startDate','assigneeIds','primaryId','dependencyIds','autoUnlock','order','completedAt','approvedBy','finalPoints'])
+   return d.keys().hasOnly(['projectId','parentId','wbsCode','level','title','description','pointValue','status','deadline','startDate','assigneeIds','primaryId','dependencyIds','autoUnlock','order','completedAt','approvedBy','finalPoints','archived'])
     && validStart(d) && d.projectId == 'wifi-poc' && d.level in [1,2] && nonEmpty(d.title) && d.description is string && d.description.size() <= 20000
     && d.wbsCode is string && d.order is number && d.deadline is string && (d.deadline=='' || d.deadline.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'))
     && d.autoUnlock is bool && d.assigneeIds is list && d.assigneeIds.size() <= 6 && d.assigneeIds.toSet().size() == d.assigneeIds.size()
@@ -47,17 +59,21 @@ service cloud.firestore {
     && assigneeValid(d.assigneeIds,0)&&assigneeValid(d.assigneeIds,1)&&assigneeValid(d.assigneeIds,2)&&assigneeValid(d.assigneeIds,3)&&assigneeValid(d.assigneeIds,4)&&assigneeValid(d.assigneeIds,5)
     && depValid(d,0)&&depValid(d,1)&&depValid(d,2)&&depValid(d,3)&&depValid(d,4)&&depValid(d,5);
   }
-  function hasAward(id,d,n) {
-   let uid = d.assigneeIds.size()>n ? d.assigneeIds[n] : '_unused';
-   let target = /databases/$(database)/documents/pointAwards/$(id+'_'+uid);
-   let award = d.assigneeIds.size()>n ? getAfter(target).data : {};
-   return d.assigneeIds.size()<=n || (award.points==d.finalPoints[uid] && award.approvedBy==request.auth.uid && award.awardedAt==d.completedAt);
-  }
+  // 工程の完了確認です。ポイントは付与しません（ポイントは報酬条件の提出・承認で確定します）。
   function approval(id,d) {
    return d.status=='COMPLETED' && d.approvedBy==request.auth.uid && nonEmpty(d.completedAt)
-    && allocation(d.finalPoints,d.assigneeIds,d.pointValue)
-    && getAfter(/databases/$(database)/documents/completionReports/$(id)).data.status=='APPROVED'
-    && hasAward(id,d,0)&&hasAward(id,d,1)&&hasAward(id,d,2)&&hasAward(id,d,3)&&hasAward(id,d,4)&&hasAward(id,d,5);
+    && d.finalPoints=={}
+    && getAfter(/databases/$(database)/documents/completionReports/$(id)).data.status=='APPROVED';
+  }
+  // 着手には、担当者本人が工程の最初の報酬条件（#1）を確認済みであることが必要です。
+  function startAcked(id) {
+   let t = /databases/$(database)/documents/rewardTerms/$(id+'_'+request.auth.uid+'_1');
+   return exists(t) && get(t).data.effective != null;
+  }
+  // 報酬条件が作られた担当者は、WBSの編集で外せません。
+  function holderKept(old,d,n) {
+   return old.assigneeIds.size() <= n || old.assigneeIds[n] in d.assigneeIds
+    || !exists(/databases/$(database)/documents/rewardTerms/$(resource.id+'_'+old.assigneeIds[n]+'_1'));
   }
   match /users/{id} {
    allow get: if signed() && (id==request.auth.uid || member());
@@ -89,6 +105,9 @@ service cloud.firestore {
    let d = request.resource.data;
    return d.diff(resource.data).affectedKeys().hasOnly(['title','description','pointValue','deadline','startDate']) && basicWbs(d);
   }
+  function archiveUpdate() {
+   return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived']) && request.resource.data.archived == true;
+  }
   function removedDependenciesOnly() {
    let d = request.resource.data;
    return d.diff(resource.data).affectedKeys().hasOnly(['dependencyIds']) && d.dependencyIds is list && resource.data.dependencyIds.hasAll(d.dependencyIds);
@@ -97,6 +116,7 @@ service cloud.firestore {
    let d=request.resource.data;
    return !(resource.data.status in ['REPORT_SUBMITTED','REVIEW','COMPLETED'])
     && d.diff(resource.data).affectedKeys().hasOnly(['assigneeIds','primaryId','status'])
+    && holderKept(resource.data,d,0)&&holderKept(resource.data,d,1)&&holderKept(resource.data,d,2)&&holderKept(resource.data,d,3)&&holderKept(resource.data,d,4)&&holderKept(resource.data,d,5)
     && d.status==(resource.data.status in ['OPEN','ASSIGNED'] ? (d.assigneeIds.size()>0 ? 'ASSIGNED' : 'OPEN') : resource.data.status)
     && d.assigneeIds is list && d.assigneeIds.size()<=6 && d.assigneeIds.toSet().size()==d.assigneeIds.size()
     && (d.assigneeIds.size()==0 ? d.primaryId==null : d.primaryId in d.assigneeIds)
@@ -109,8 +129,9 @@ service cloud.firestore {
    let changes=d.diff(old).affectedKeys();
    return old.status in ['REPORT_SUBMITTED','REVIEW'] ?
     (owner() && ((changes.hasOnly(['status']) && (d.status=='REVIEW' || (d.status=='REVISION' && getAfter(/databases/$(database)/documents/completionReports/$(id)).data.status=='REVISION'))) || (changes.hasOnly(['status','completedAt','approvedBy','finalPoints']) && approval(id,d)))) :
-    ((changes.hasOnly(['status']) && assigned(old) && unlocked(old) && ((d.status=='IN_PROGRESS' && (old.status=='ASSIGNED' || (old.status=='LOCKED' && old.autoUnlock))) || (old.status in ['IN_PROGRESS','REVISION'] && d.status=='REPORT_SUBMITTED' && getAfter(/databases/$(database)/documents/completionReports/$(id)).data.status=='SUBMITTED')))
-     || (owner() && old.status in ['OPEN','LOCKED','ASSIGNED','ON_HOLD'] && basicWbs(d) && d.level==2 && d.wbsCode==old.wbsCode && d.order==old.order && configurable(d) && ma(d.parentId).level==1));
+    ((changes.hasOnly(['status']) && assigned(old) && unlocked(old) && ((d.status=='IN_PROGRESS' && startAcked(id) && (old.status=='ASSIGNED' || (old.status=='LOCKED' && old.autoUnlock))) || (old.status in ['IN_PROGRESS','REVISION'] && d.status=='REPORT_SUBMITTED' && getAfter(/databases/$(database)/documents/completionReports/$(id)).data.status=='SUBMITTED')))
+     || (owner() && old.status in ['OPEN','LOCKED','ASSIGNED','ON_HOLD'] && basicWbs(d) && d.level==2 && d.wbsCode==old.wbsCode && d.order==old.order && d.get('archived', false)==old.get('archived', false) && configurable(d) && ma(d.parentId).level==1
+      && holderKept(old,d,0)&&holderKept(old,d,1)&&holderKept(old,d,2)&&holderKept(old,d,3)&&holderKept(old,d,4)&&holderKept(old,d,5)));
   }
   match /wbsItems/{id} {
    allow read: if member();
@@ -118,8 +139,9 @@ service cloud.firestore {
     (request.resource.data.level==1 && request.resource.data.status=='OPEN' && request.resource.data.primaryId==null && request.resource.data.parentId==null && request.resource.data.pointValue==0 && request.resource.data.assigneeIds==[] && request.resource.data.dependencyIds==[] && request.resource.data.finalPoints=={}) ||
     (request.resource.data.level==2 && ma(request.resource.data.parentId).level==1 && configurable(request.resource.data))
    );
-   allow update: if member() && ((resource.data.level == 1 ? phaseUpdate() : (scheduleUpdate() || assignmentUpdate() || missionUpdate(id))) || structureUpdate() || removedDependenciesOnly());
-   allow delete: if member();
+   allow update: if member() && ((resource.data.level == 1 ? phaseUpdate() : (scheduleUpdate() || assignmentUpdate() || missionUpdate(id))) || structureUpdate() || removedDependenciesOnly() || archiveUpdate());
+   // 報酬条件が紐づく工程は削除できません（アーカイブのみ）。
+   allow delete: if member() && !exists(/databases/$(database)/documents/termAnchors/$(id));
   }
   match /taskAssignments/{id} {
    allow read: if member();
@@ -154,16 +176,11 @@ service cloud.firestore {
    );
    allow delete: if false;
   }
-  function awardValid(id) {
-   let d=request.resource.data;
-   let parent=ma(d.missionId);
-   return d.keys().hasOnly(['missionId','userId','points','awardedAt','approvedBy']) && id==d.missionId+'_'+d.userId && validInt(d.points) && d.approvedBy==request.auth.uid && parent.status=='COMPLETED' && d.userId in parent.assigneeIds && d.points==parent.finalPoints[d.userId] && d.awardedAt==parent.completedAt;
-  }
   function awarder() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['LEADER','OWNER','ADMIN']; }
   function weeklyAward(id, d) {
    return d.keys().hasOnly(['missionId','userId','points','awardedAt','approvedBy','source','weekStart','note'])
     && d.source == 'weekly' && d.missionId == ''
-    && d.weekStart is string && d.weekStart.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+    && d.weekStart is string && d.weekStart.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])') && d.weekStart < '2026-10-01'
     && id == 'weekly_' + d.userId + '_' + d.weekStart
     && validInt(d.points) && d.points <= 100
     && d.note is string && d.note.size() <= 2000
@@ -175,7 +192,7 @@ service cloud.firestore {
   function extraAward(id, d) {
    return d.keys().hasOnly(['missionId','userId','points','awardedAt','approvedBy','source','countedOn','note'])
     && d.source == 'extra' && d.missionId == ''
-    && d.countedOn is string && d.countedOn.matches('[0-9]{4}-(0[1-9]|1[0-2])-01')
+    && d.countedOn is string && d.countedOn.matches('[0-9]{4}-(0[1-9]|1[0-2])-01') && d.countedOn < '2026-10-01'
     && id == 'extra_' + d.userId + '_' + d.countedOn[0:7]
     && validInt(d.points) && d.points <= 1000000
     && d.note is string && d.note.size() <= 2000
@@ -185,7 +202,8 @@ service cloud.firestore {
   }
   match /pointAwards/{id} {
    allow read: if member();
-   allow create: if (owner() && (awardValid(id) || extraAward(id, request.resource.data))) || (awarder() && weeklyAward(id, request.resource.data));
+   // 中工程のポイント付与は廃止しました（新方式は rewardLedger）。既存の記録は読み取りのみです。
+   allow create: if (owner() && extraAward(id, request.resource.data)) || (awarder() && weeklyAward(id, request.resource.data));
    allow update: if (awarder() && resource.data.get('source', '') == 'weekly' && weeklyAward(id, request.resource.data)
      && request.resource.data.awardedAt == resource.data.awardedAt
      && request.resource.data.userId == resource.data.userId
@@ -256,15 +274,19 @@ service cloud.firestore {
   }
   function paymentBase(id, d) {
    return get(/databases/$(database)/documents/users/$(d.userId)).data.role != 'ADMIN'
-    && (get(/databases/$(database)/documents/users/$(d.userId)).data.role != 'LEADER' || (d.get('amountMode', '') == 'manual' && validInt(d.get('manualAmount', null))))
+    && (d.get('method', '') == 'terms' || get(/databases/$(database)/documents/users/$(d.userId)).data.role != 'LEADER' || (d.get('amountMode', '') == 'manual' && validInt(d.get('manualAmount', null))))
     && d.periodStart.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
     && d.periodEnd.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
     && d.periodStart <= d.periodEnd
     && id == d.userId+'_'+d.periodStart+'_'+d.periodEnd
     && validInt(d.aiFee) && validInt(d.travelCost) && validInt(d.pointRate) && validInt(d.variableCap);
   }
+  // 新方式の開始月以降は、旧方式の明細を新しく作れません。旧方式で発行済みの明細の訂正（再発行）だけは可能です。
+  function legacyPeriodOk(id, d) {
+   return d.periodEnd < '2026-10-01' || (exists(/databases/$(database)/documents/paymentStatements/$(id)) && !('method' in get(/databases/$(database)/documents/paymentStatements/$(id)).data));
+  }
   function legacyPayment(d) {
-   return d.keys().hasOnly(['userId','periodStart','periodEnd','aiFee','travelCost','pointRate','variableCap']);
+   return d.keys().hasOnly(['userId','periodStart','periodEnd','aiFee','travelCost','pointRate','variableCap']) && d.periodEnd < '2026-10-01';
   }
   function auditedPayment(d) {
    let c = d.calculation;
@@ -280,6 +302,24 @@ service cloud.firestore {
     && c.workAmount == (d.amountMode == 'manual' && d.manualAmount != null ? d.manualAmount : c.variable)
     && c.total == c.workAmount + d.aiFee + d.travelCost;
   }
+  // 報酬条件方式の明細：固定委託料＋（確定ポイント×100円）＋交通費＋AI利用料。内訳（lines）は発行時点の写しです。
+  function auditedTerms(d) {
+   let c = d.calculation;
+   return d.keys().hasOnly(['userId','periodStart','periodEnd','aiFee','travelCost','pointRate','variableCap','amountMode','manualAmount','changeReason','roleAtSave','calculation','revision','updatedBy','updatedAt','method','fixedFee','lines'])
+    && d.method == 'terms' && d.amountMode == 'points' && d.manualAmount == null && d.pointRate == 100 && d.variableCap == 100000000
+    && d.periodStart.matches('[0-9]{4}-[0-9]{2}-01') && d.periodStart >= '2026-10-01'
+    && d.periodEnd[0:8] == d.periodStart[0:8] && d.periodEnd[8:10] in ['28','29','30','31']
+    && validInt(d.fixedFee) && d.lines is list && d.lines.size() <= 200
+    && nonEmpty(d.changeReason) && d.changeReason.size() <= 1000 && (d.revision == 1 || d.changeReason != '確定したポイントから作成')
+    && d.roleAtSave == get(/databases/$(database)/documents/users/$(d.userId)).data.role
+    && d.updatedBy == request.auth.uid && nowIso(d.updatedAt)
+    && validInt(d.revision) && d.revision > 0
+    && c.keys().hasOnly(['points','rawVariable','variable','workAmount','total','fixedFee'])
+    && c.points is int && c.rawVariable == c.points * 100 && c.variable == c.rawVariable
+    && c.fixedFee == d.fixedFee && c.workAmount == d.fixedFee + c.variable
+    && c.total == c.workAmount + d.aiFee + d.travelCost && c.total >= 0;
+  }
+  function anyAudited(d) { return auditedPayment(d) || auditedTerms(d); }
   function linkedPaymentRevision(id, d) {
    let history = getAfter(/databases/$(database)/documents/paymentRevisions/$(id+'_v'+string(d.revision))).data;
    let path = /databases/$(database)/documents/paymentStatements/$(id);
@@ -289,10 +329,10 @@ service cloud.firestore {
   match /paymentStatements/{id} {
    allow read: if owner();
    allow create: if owner() && paymentBase(id, request.resource.data) && (
-    legacyPayment(request.resource.data) || (auditedPayment(request.resource.data) && request.resource.data.revision == 1 && linkedPaymentRevision(id, request.resource.data)));
+    legacyPayment(request.resource.data) || (anyAudited(request.resource.data) && (request.resource.data.get('method', '') == 'terms' || legacyPeriodOk(id, request.resource.data)) && request.resource.data.revision == 1 && linkedPaymentRevision(id, request.resource.data)));
    allow update: if owner() && paymentBase(id, request.resource.data) && (
     (!('revision' in resource.data) && legacyPayment(request.resource.data)) ||
-    (auditedPayment(request.resource.data) && request.resource.data.revision == resource.data.get('revision', 0) + 1 && linkedPaymentRevision(id, request.resource.data)));
+    (anyAudited(request.resource.data) && (request.resource.data.get('method', '') == 'terms' || legacyPeriodOk(id, request.resource.data)) && request.resource.data.revision == resource.data.get('revision', 0) + 1 && linkedPaymentRevision(id, request.resource.data)));
    allow delete: if false;
   }
   match /paymentRevisions/{id} {
@@ -301,7 +341,7 @@ service cloud.firestore {
     && request.resource.data.keys().hasOnly(['statementId','before','after'])
     && id == request.resource.data.statementId+'_v'+string(request.resource.data.after.revision)
     && request.resource.data.after == getAfter(/databases/$(database)/documents/paymentStatements/$(request.resource.data.statementId)).data
-    && auditedPayment(request.resource.data.after)
+    && anyAudited(request.resource.data.after)
     && request.resource.data.before == (exists(/databases/$(database)/documents/paymentStatements/$(request.resource.data.statementId)) ? get(/databases/$(database)/documents/paymentStatements/$(request.resource.data.statementId)).data : null);
    allow update, delete: if false;
   }
@@ -311,6 +351,218 @@ service cloud.firestore {
     (request.resource.data.paymentStatus=='DRAFT' && ma(id).status!='COMPLETED' && request.resource.data.allocations=={} && request.resource.data.approvedAt==null && request.resource.data.approvedBy==null) ||
     (request.resource.data.paymentStatus in ['APPROVED','PAID'] && ma(id).status=='COMPLETED' && request.resource.data.approvedBy==ma(id).approvedBy && request.resource.data.approvedAt==ma(id).completedAt && allocation(request.resource.data.allocations,ma(id).assigneeIds,request.resource.data.totalAmount))
    );
+   allow delete: if false;
+  }
+  // ---------------- 報酬条件方式 ----------------
+  function text5k(t) { return t is string && t.size() > 0 && t.size() <= 5000; }
+  function termFields(t) {
+   return t is map && text5k(t.duties) && text5k(t.deliverables) && text5k(t.criteria)
+    && t.points is int && t.points >= 1 && t.points <= 1000000
+    && t.deadline is string && t.deadline.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])');
+  }
+  function termsValid(t) { return termFields(t) && t.keys().hasOnly(['duties','deliverables','criteria','points','deadline']); }
+  function contentValid(c) {
+   return c is map && c.keys().hasOnly(['duties','deliverables','criteria','points','deadline','version','presentedBy','presentedAt','reason'])
+    && termFields(c) && c.version is int && c.version >= 1 && c.presentedBy == request.auth.uid && nowIso(c.presentedAt)
+    && c.reason is string && c.reason.size() <= 1000;
+  }
+  function appended(newList, oldList) {
+   return newList is list && newList.size() == oldList.size() + 1 && (oldList.size() == 0 || newList[0:oldList.size()] == oldList);
+  }
+  function lastEntry(d) { return d.history[d.history.size() - 1]; }
+  function entryValid(d, kind, before) {
+   let h = lastEntry(d);
+   return h.keys().hasOnly(['kind','at','by','reason','stateBefore','stateAfter','before','after'])
+    && h.kind == kind && h.by == request.auth.uid && nowIso(h.at) && h.reason is string && h.reason.size() <= 2000
+    && h.stateBefore == before && h.stateAfter == d.state;
+  }
+  function termDiff(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+  function termNotSelf() { return resource.data.userId != request.auth.uid; }
+  function termCreate(id) {
+   let d = request.resource.data;
+   let w = get(/databases/$(database)/documents/wbsItems/$(d.missionId)).data;
+   return owner() && d.keys().hasOnly(['missionId','userId','missionTitle','wbsCode','origin','legacyNote','draft','version','proposed','effective','state','attempts','createdBy','createdAt','history'])
+    && d.createdBy == request.auth.uid && d.userId != request.auth.uid && nowIso(d.createdAt)
+    && d.state == 'DRAFT' && d.version == 0 && d.proposed == null && d.effective == null && d.attempts == 0 && d.history == []
+    && termsValid(d.draft)
+    && id.matches(d.missionId + '_' + d.userId + '_[0-9]+')
+    && w.level == 2 && d.userId in w.assigneeIds && w.get('archived', false) == false
+    && d.missionTitle == w.title && d.wbsCode == w.wbsCode && participantUser(d.userId)
+    && existsAfter(/databases/$(database)/documents/termAnchors/$(d.missionId))
+    && ((d.origin == 'new' && d.legacyNote == '' && !(w.status in ['IN_PROGRESS','REPORT_SUBMITTED','REVIEW','REVISION','COMPLETED']))
+     || (d.origin == 'legacy' && d.legacyNote is string && d.legacyNote.size() > 0 && d.legacyNote.size() <= 2000
+      && !exists(/databases/$(database)/documents/pointAwards/$(d.missionId + '_' + d.userId))));
+  }
+  function termDraftEdit() {
+   let d = request.resource.data;
+   return owner() && termNotSelf() && resource.data.state == 'DRAFT' && termDiff(['draft']) && termsValid(d.draft);
+  }
+  function termPresent() {
+   let d = request.resource.data; let o = resource.data;
+   return owner() && termNotSelf() && o.state == 'DRAFT' && termDiff(['draft','version','proposed','state','history'])
+    && d.state == 'PRESENTED' && d.version == 1 && d.draft == null && contentValid(d.proposed) && d.proposed.version == 1 && d.proposed.reason == ''
+    && d.proposed.duties == o.draft.duties && d.proposed.deliverables == o.draft.deliverables && d.proposed.criteria == o.draft.criteria
+    && d.proposed.points == o.draft.points && d.proposed.deadline == o.draft.deadline
+    && d.userId in get(/databases/$(database)/documents/wbsItems/$(o.missionId)).data.assigneeIds && participantUser(d.userId)
+    && (o.origin == 'new' || !exists(/databases/$(database)/documents/pointAwards/$(o.missionId + '_' + o.userId)))
+    && appended(d.history, o.history) && entryValid(d, 'present', 'DRAFT') && lastEntry(d).before == null && lastEntry(d).after == d.proposed;
+  }
+  // 提示後の変更：変更理由が必須です。担当者が再確認するまで有効な条件（effective）は変わりません。
+  function termChange() {
+   let d = request.resource.data; let o = resource.data;
+   return owner() && termNotSelf() && o.state == 'PRESENTED' && termDiff(['version','proposed','history'])
+    && d.version == o.version + 1 && contentValid(d.proposed) && d.proposed.version == d.version
+    && d.proposed.reason.size() > 0
+    && appended(d.history, o.history) && entryValid(d, 'change', 'PRESENTED')
+    && lastEntry(d).reason == d.proposed.reason && lastEntry(d).after == d.proposed
+    && lastEntry(d).before == (o.proposed != null ? o.proposed : o.effective);
+  }
+  function termAck() {
+   let d = request.resource.data; let o = resource.data;
+   return member() && o.userId == request.auth.uid && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'ADMIN'
+    && o.state == 'PRESENTED' && o.proposed != null && termDiff(['proposed','effective','history'])
+    && d.proposed == null && d.effective is map
+    && d.effective.diff(o.proposed).affectedKeys().hasOnly(['ackedBy','ackedAt'])
+    && d.effective.ackedBy == request.auth.uid && nowIso(d.effective.ackedAt)
+    && appended(d.history, o.history) && entryValid(d, 'ack', 'PRESENTED') && lastEntry(d).before == o.proposed && lastEntry(d).after == d.effective;
+  }
+  function submissionPath(termId, n) { return /databases/$(database)/documents/rewardSubmissions/$(termId + '_s' + string(n)); }
+  function termSubmit() {
+   let d = request.resource.data; let o = resource.data;
+   return member() && o.userId == request.auth.uid && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'ADMIN'
+    && o.state == 'PRESENTED' && o.effective != null && o.proposed == null && termDiff(['state','attempts','history'])
+    && d.state == 'SUBMITTED' && d.attempts == o.attempts + 1
+    && appended(d.history, o.history) && entryValid(d, 'submit', 'PRESENTED')
+    && existsAfter(submissionPath(resource.id, d.attempts));
+  }
+  function termDecide() {
+   let d = request.resource.data; let o = resource.data;
+   let sub = getAfter(submissionPath(resource.id, o.attempts)).data;
+   return owner() && termNotSelf() && o.state == 'SUBMITTED' && termDiff(['state','history']) && appended(d.history, o.history)
+    && sub.decidedBy == request.auth.uid
+    && ((d.state == 'CONFIRMED' && entryValid(d, 'approve', 'SUBMITTED') && sub.status == 'APPROVED'
+       && existsAfter(/databases/$(database)/documents/rewardLedger/$(resource.id)))
+     || (d.state == 'PRESENTED' && entryValid(d, 'reject', 'SUBMITTED') && sub.status == 'REJECTED' && lastEntry(d).reason.size() > 0));
+  }
+  match /rewardTerms/{id} {
+   allow read: if reviewer() || (member() && resource.data.userId == request.auth.uid);
+   allow create: if termCreate(id);
+   // 1回の更新で評価する条件を、現在の状態と書き込み内容で1つに絞ります（ルールの評価式数の上限を超えないため）。
+   allow update: if resource.data.state == 'DRAFT' ? (request.resource.data.state == 'DRAFT' ? termDraftEdit() : termPresent())
+    : resource.data.state == 'PRESENTED' ? (request.resource.data.state == 'SUBMITTED' ? termSubmit() : (request.resource.data.proposed == null ? termAck() : termChange()))
+    : resource.data.state == 'SUBMITTED' ? termDecide() : false;
+   allow delete: if false;
+  }
+  match /termAnchors/{id} {
+   allow read: if member();
+   allow create: if owner() && request.resource.data.keys().hasOnly(['missionId','missionTitle','wbsCode','createdAt'])
+    && id == request.resource.data.missionId && nowIso(request.resource.data.createdAt)
+    && exists(/databases/$(database)/documents/wbsItems/$(id))
+    && request.resource.data.missionTitle == get(/databases/$(database)/documents/wbsItems/$(id)).data.title
+    && request.resource.data.wbsCode == get(/databases/$(database)/documents/wbsItems/$(id)).data.wbsCode;
+   allow update, delete: if false;
+  }
+  function linkAt(links, n) { return links.size() <= n || (links[n] is string && links[n].size() <= 2000 && links[n].matches('https?://[^\\s]+')); }
+  function reportAt(ids, n) { return ids.size() <= n || (ids[n] is string && ids[n].matches(request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}')); }
+  function submissionCreate(id) {
+   let d = request.resource.data;
+   let t = getAfter(/databases/$(database)/documents/rewardTerms/$(d.termId)).data;
+   return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'ADMIN'
+    && d.keys().hasOnly(['termId','missionId','userId','termVersion','attempt','workSummary','links','reportIds','note','submittedAt','status','decidedBy','decidedAt','decisionReason'])
+    && d.userId == request.auth.uid && d.status == 'SUBMITTED' && d.decidedBy == null && d.decidedAt == null && d.decisionReason == ''
+    && d.attempt is int && id == d.termId + '_s' + string(d.attempt)
+    && t.userId == request.auth.uid && t.missionId == d.missionId && t.attempts == d.attempt && t.state == 'SUBMITTED'
+    && t.effective.version == d.termVersion
+    && text5k(d.workSummary) && d.note is string && d.note.size() <= 2000
+    && d.links is list && d.links.size() <= 10
+    && linkAt(d.links,0)&&linkAt(d.links,1)&&linkAt(d.links,2)&&linkAt(d.links,3)&&linkAt(d.links,4)&&linkAt(d.links,5)&&linkAt(d.links,6)&&linkAt(d.links,7)&&linkAt(d.links,8)&&linkAt(d.links,9)
+    && d.reportIds is list && d.reportIds.size() <= 12
+    && reportAt(d.reportIds,0)&&reportAt(d.reportIds,1)&&reportAt(d.reportIds,2)&&reportAt(d.reportIds,3)&&reportAt(d.reportIds,4)&&reportAt(d.reportIds,5)
+    && reportAt(d.reportIds,6)&&reportAt(d.reportIds,7)&&reportAt(d.reportIds,8)&&reportAt(d.reportIds,9)&&reportAt(d.reportIds,10)&&reportAt(d.reportIds,11)
+    && nowIso(d.submittedAt);
+  }
+  function submissionDecide() {
+   let d = request.resource.data; let o = resource.data;
+   return owner() && o.status == 'SUBMITTED' && o.userId != request.auth.uid
+    && d.diff(o).affectedKeys().hasOnly(['status','decidedBy','decidedAt','decisionReason'])
+    && d.status in ['APPROVED','REJECTED'] && d.decidedBy == request.auth.uid && nowIso(d.decidedAt)
+    && d.decisionReason is string && d.decisionReason.size() <= 2000 && (d.status == 'APPROVED' || d.decisionReason.size() > 0)
+    && getAfter(/databases/$(database)/documents/rewardTerms/$(o.termId)).data.state == (d.status == 'APPROVED' ? 'CONFIRMED' : 'PRESENTED')
+    && getAfter(/databases/$(database)/documents/rewardTerms/$(o.termId)).data.attempts == o.attempt;
+  }
+  match /rewardSubmissions/{id} {
+   allow read: if reviewer() || (member() && resource.data.userId == request.auth.uid);
+   // 新しい提出を作るときは、トランザクションが先に未作成の書類を読みます。
+   allow get: if member() && !exists(/databases/$(database)/documents/rewardSubmissions/$(id)) && id.matches('.*_' + request.auth.uid + '_[0-9]+_s[0-9]+');
+   allow create: if submissionCreate(id);
+   allow update: if submissionDecide();
+   allow delete: if false;
+  }
+  // ポイントの確定：承認と同時に1回だけ作られ、あとから変更・削除できません。
+  match /rewardLedger/{id} {
+   allow read: if owner() || (member() && resource.data.userId == request.auth.uid);
+   allow create: if owner() && ledgerValid(id, request.resource.data);
+   allow update, delete: if false;
+  }
+  function ledgerValid(id, d) {
+   let t = getAfter(/databases/$(database)/documents/rewardTerms/$(d.termId)).data;
+   let sub = getAfter(submissionPath(d.termId, t.attempts)).data;
+   return d.keys().hasOnly(['termId','missionId','userId','missionTitle','wbsCode','origin','termVersion','terms','points','submissionId','submittedAt','approvedAt','approvedBy','countedMonth'])
+    && id == d.termId && d.approvedBy == request.auth.uid && d.userId != request.auth.uid
+    && t.state == 'CONFIRMED' && t.userId == d.userId && t.missionId == d.missionId && t.effective.version == d.termVersion
+    && d.points == t.effective.points && validInt(d.points)
+    && d.terms.keys().hasOnly(['duties','deliverables','criteria','points','deadline'])
+    && d.terms.duties == t.effective.duties && d.terms.deliverables == t.effective.deliverables && d.terms.criteria == t.effective.criteria
+    && d.terms.points == t.effective.points && d.terms.deadline == t.effective.deadline
+    && d.missionTitle == t.missionTitle && d.wbsCode == t.wbsCode && d.origin == t.origin
+    && sub.status == 'APPROVED' && d.submissionId == d.termId + '_s' + string(t.attempts)
+    && d.submittedAt == sub.submittedAt && d.approvedAt == sub.decidedAt && nowIso(d.approvedAt)
+    && d.countedMonth == countedMonth(d.submittedAt);
+  }
+  // 確定済みの報酬は書き換えず、理由と元の記録を添えた訂正を追加します。
+  match /rewardCorrections/{id} {
+   allow read: if owner() || (member() && resource.data.userId == request.auth.uid);
+   allow create: if owner() && correctionValid(id, request.resource.data);
+   allow update, delete: if false;
+  }
+  function correctionValid(id, d) {
+   let l = get(/databases/$(database)/documents/rewardLedger/$(d.ledgerId)).data;
+   return d.keys().hasOnly(['ledgerId','termId','userId','deltaPoints','kind','reason','createdBy','createdAt','countedMonth'])
+    && id.matches(d.ledgerId + '_c[0-9]+')
+    && d.createdBy == request.auth.uid && d.userId != request.auth.uid && l.userId == d.userId && l.termId == d.termId
+    && d.deltaPoints is int && d.deltaPoints != 0 && d.deltaPoints <= 1000000 && d.deltaPoints >= -l.points
+    && d.kind in ['INPUT_ERROR','DUPLICATE','TERMS_MISMATCH']
+    && d.reason is string && d.reason.size() > 0 && d.reason.size() <= 2000
+    && nowIso(d.createdAt) && d.countedMonth == countedMonth(d.createdAt);
+  }
+  match /rewardComments/{id} {
+   allow read: if reviewer() || (member() && resource.data.userId == request.auth.uid);
+   allow get: if member() && !exists(/databases/$(database)/documents/rewardComments/$(id)) && id.matches(request.auth.uid + '_.*');
+   allow create: if reviewer() && request.resource.data.keys().hasOnly(['submissionId','termId','userId','authorId','text','createdAt'])
+    && id.matches(request.auth.uid + '_.*') && request.resource.data.authorId == request.auth.uid && request.resource.data.userId != request.auth.uid
+    && exists(/databases/$(database)/documents/rewardSubmissions/$(request.resource.data.submissionId))
+    && get(/databases/$(database)/documents/rewardSubmissions/$(request.resource.data.submissionId)).data.userId == request.resource.data.userId
+    && get(/databases/$(database)/documents/rewardSubmissions/$(request.resource.data.submissionId)).data.termId == request.resource.data.termId
+    && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+    && nowIso(request.resource.data.createdAt);
+   allow update, delete: if false;
+  }
+  // 支払い状態：変更のたびに履歴を足します（履歴は書き換え・削除できません）。
+  function paymentStateValid(id, d, old) {
+   let h = d.history[d.history.size() - 1];
+   let st = get(/databases/$(database)/documents/paymentStatements/$(d.statementId)).data;
+   return d.keys().hasOnly(['statementId','userId','status','paidAt','memo','updatedBy','updatedAt','history'])
+    && id == d.statementId && 'calculation' in st && st.userId == d.userId && d.userId != request.auth.uid
+    && d.status in ['UNPAID','PAID'] && (d.status == 'PAID' ? nowIso(d.paidAt) : d.paidAt == null)
+    && d.memo is string && d.memo.size() <= 1000 && d.updatedBy == request.auth.uid && nowIso(d.updatedAt)
+    && h.keys().hasOnly(['at','by','from','to','reason']) && h.by == request.auth.uid && nowIso(h.at)
+    && h.to == d.status && h.from != h.to && h.reason is string && h.reason.size() <= 1000 && (h.to == 'PAID' || h.reason.size() > 0)
+    && (old == null ? (d.history.size() == 1 && h.from == 'UNPAID') : (appended(d.history, old.history) && h.from == old.status));
+  }
+  match /paymentStates/{id} {
+   allow read: if owner() || (member() && resource.data.userId == request.auth.uid);
+   allow create: if owner() && paymentStateValid(id, request.resource.data, null);
+   allow update: if owner() && paymentStateValid(id, request.resource.data, resource.data);
    allow delete: if false;
   }
   match /weeklyReports/{id} {
@@ -327,7 +579,7 @@ service cloud.firestore {
   }
   match /activityLogs/{id} {
    allow read: if member();
-   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','その他加算を保存','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
+   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','その他加算を保存','工程を作成・編集・削除・アーカイブ','報酬条件を保存','報酬条件を確認','成果を提出','成果を承認・差し戻し','確認コメントを記録','確定済み報酬を訂正','支払い状態を変更','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
    allow update,delete: if false;
   }
   match /{document=**} { allow read,write: if false; }

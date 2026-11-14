@@ -95,24 +95,35 @@ export function subscribeWorkspace(
   userId: string,
 ): Unsubscribe {
   if (!db) return () => {};
-  const keys = canManage({ role })
+  const manager = canManage({ role });
+  const keys = manager
     ? [
         ...collections,
         'rewardPrivate' as const,
         'paymentStatements' as const,
         'paymentRevisions' as const,
         'aiFeeSettings' as const,
+        'rewardLedger' as const,
+        'rewardCorrections' as const,
+        'paymentStates' as const,
       ]
     : [...collections];
   keys.push('travelClaims', 'travelTemplates', 'travelDeclarations');
+  // 報酬条件・提出・コメントは、LEADERと管理者は全件、それ以外は自分の分だけを読みます。
+  keys.push('termAnchors', 'rewardTerms', 'rewardSubmissions', 'rewardComments');
+  if (!manager) keys.push('rewardLedger', 'rewardCorrections', 'paymentStates');
+  const reviewer = manager || role === 'LEADER';
+  const own = (key: keyof State) =>
+    key === 'travelTemplates' ||
+    (['travelClaims', 'travelDeclarations'].includes(key) && !manager) ||
+    (['rewardLedger', 'rewardCorrections', 'paymentStates'].includes(key) && !manager) ||
+    (['rewardTerms', 'rewardSubmissions', 'rewardComments'].includes(key) && !reviewer);
   const unsub = keys.map((key) => {
-    const target =
-      key === 'travelTemplates' ||
-      (['travelClaims', 'travelDeclarations'].includes(key) && !canManage({ role }))
-        ? query(collection(db!, key), where('userId', '==', userId))
-        : key === 'activityLogs'
-          ? query(collection(db!, key), orderBy('createdAt', 'desc'), limit(100))
-          : collection(db!, key);
+    const target = own(key)
+      ? query(collection(db!, key), where('userId', '==', userId))
+      : key === 'activityLogs'
+        ? query(collection(db!, key), orderBy('createdAt', 'desc'), limit(100))
+        : collection(db!, key);
     return onSnapshot(
       target,
       (s) =>

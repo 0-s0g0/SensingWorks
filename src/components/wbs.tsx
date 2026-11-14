@@ -24,7 +24,9 @@ import { MissionPanel } from './mission-panel';
 export function WbsPage() {
   const { state, user, act, busy } = useStore(),
     missions = missionsOf(state),
-    phases = state.wbsItems.filter((n) => n.level === 1).sort((a, b) => a.order - b.order);
+    phases = state.wbsItems
+      .filter((n) => n.level === 1 && !n.archived)
+      .sort((a, b) => a.order - b.order);
   const [expanded, setExpanded] = useState<Set<string>>(new Set()),
     [selected, setSelected] = useState<string | null>(null),
     [scheduleEdit, setScheduleEdit] = useState<WbsItem | null>(null),

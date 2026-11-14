@@ -17,10 +17,14 @@ import {
 import { weeklyEnd, weeklyFields, weeklyStart, weeklyStatus } from '@/lib/weekly';
 import {
   calculatePayment,
+  calculateTermsPayment,
   defaultAmountMode,
   hasManualAmount,
+  validPaymentDate,
   type PaymentStatement,
 } from '@/lib/payment';
+import { pointYen, statementLines, termsStartDate, type StatementLine } from '@/lib/rewards';
+import { suggestedFixedFee } from '@/lib/settlement';
 import { format, jstDate } from '@/lib/time';
 import { Button } from './ui/button';
 import { Field, Notice } from './ui/primitives';
@@ -62,6 +66,11 @@ function PaymentEditor({ userId, month }: { userId: string; month?: string }) {
   );
   const id = `${userId}_${start}_${end}`;
   const saved = state.paymentStatements.find((p) => p.id === id);
+  const validDates = validPaymentDate(start) && validPaymentDate(end);
+  const termsPeriod = validDates && start >= termsStartDate;
+  const straddle = validDates && start < termsStartDate && end >= termsStartDate;
+  const fullMonth =
+    validDates && start.endsWith('-01') && end === format(endOfMonth(jstDate(start)), 'yyyy-MM-dd');
   return (
     <>
       <div className="form-grid">
@@ -72,28 +81,46 @@ function PaymentEditor({ userId, month }: { userId: string; month?: string }) {
           <input required type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
         </Field>
       </div>
-      <PaymentForm
-        key={JSON.stringify(saved) + id + state.users.find((u) => u.id === userId)!.role}
-        initial={
-          saved ?? {
-            id,
-            userId,
-            periodStart: start,
-            periodEnd: end,
-            aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
-            travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
-            pointRate: defaultPointRate,
-            variableCap: noCap,
-            amountMode: defaultAmountMode(state.users.find((u) => u.id === userId)!.role),
-            manualAmount: null,
-            changeReason: '',
+      {straddle && (
+        <Notice
+          text={`${termsStartDate}をまたぐ期間の明細は作成できません。月ごとに分けてください。`}
+        />
+      )}
+      {termsPeriod && !fullMonth && (
+        <Notice text="報酬条件方式の明細は、1か月分（月初〜月末）で作成してください。" />
+      )}
+      {termsPeriod && fullMonth && (
+        <TermsPaymentForm
+          key={JSON.stringify(saved) + id}
+          userId={userId}
+          start={start}
+          end={end}
+        />
+      )}
+      {!termsPeriod && !straddle && (
+        <PaymentForm
+          key={JSON.stringify(saved) + id + state.users.find((u) => u.id === userId)!.role}
+          initial={
+            saved ?? {
+              id,
+              userId,
+              periodStart: start,
+              periodEnd: end,
+              aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
+              travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
+              pointRate: defaultPointRate,
+              variableCap: noCap,
+              amountMode: defaultAmountMode(state.users.find((u) => u.id === userId)!.role),
+              manualAmount: null,
+              changeReason: '',
+            }
           }
-        }
-        busy={busy}
-        save={async (item) => {
-          await act({ type: 'payment', payload: { item } });
-        }}
-      />
+          busy={busy}
+          save={async (item) => {
+            await act({ type: 'payment', payload: { item } });
+          }}
+        />
+      )}
       <Field label="保存済みの対象期間">
         <select
           value={saved ? id : ''}
@@ -616,11 +643,20 @@ function PaymentHistory({ statementId }: { statementId: string }) {
             / 手動設定額：
             {entry.after.manualAmount != null ? yen(entry.after.manualAmount) : '未設定'}
           </p>
-          <p>
-            保存時点：{entry.after.calculation?.points} pt × {yen(entry.after.pointRate)}
-            、ポイント計算額 {yen(entry.after.calculation?.rawVariable ?? 0)} → 上限適用後{' '}
-            {yen(entry.after.calculation?.variable ?? 0)}
-          </p>
+          {entry.after.method === 'terms' ? (
+            <p>
+              報酬条件方式：固定委託料 {yen(entry.after.fixedFee ?? 0)} ＋ 確定ポイント{' '}
+              {entry.after.calculation?.points} pt × {yen(pointYen)} ＝{' '}
+              {yen(entry.after.calculation?.variable ?? 0)}（内訳 {entry.after.lines?.length ?? 0}
+              行）
+            </p>
+          ) : (
+            <p>
+              保存時点：{entry.after.calculation?.points} pt × {yen(entry.after.pointRate)}
+              、ポイント計算額 {yen(entry.after.calculation?.rawVariable ?? 0)} → 上限適用後{' '}
+              {yen(entry.after.calculation?.variable ?? 0)}
+            </p>
+          )}
           <p>
             作業報酬：{yen(entry.after.calculation?.workAmount ?? 0)} ＋ AI利用料{' '}
             {yen(entry.after.aiFee)} ＋ 交通費 {yen(entry.after.travelCost)} ＝ 支払合計{' '}
@@ -650,5 +686,324 @@ function PaymentHistory({ statementId }: { statementId: string }) {
         </details>
       ))}
     </section>
+  );
+}
+
+const sameLines = (a: StatementLine[], b: StatementLine[]) =>
+  a.length === b.length && a.every((l, i) => l.refId === b[i].refId && l.points === b[i].points);
+
+function LinesTable({ lines }: { lines: StatementLine[] }) {
+  if (!lines.length) return <p>この月に確定したポイントはありません。</p>;
+  return (
+    <div className="table-wrap">
+      <table className="reward-line-table" aria-label="確定ポイントの内訳">
+        <thead>
+          <tr>
+            <th>工程</th>
+            <th>版</th>
+            <th>ポイント</th>
+            <th>計上月</th>
+            <th>対象条件・理由</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.refId}>
+              <td>
+                {l.kind === 'correction' ? '訂正：' : ''}
+                {l.wbsCode} {l.missionTitle}
+              </td>
+              <td>{l.termVersion || '—'}</td>
+              <td>{l.points} pt</td>
+              <td>{l.countedMonth}</td>
+              <td className="prewrap">
+                {l.kind === 'correction'
+                  ? l.reason
+                  : `${l.terms?.criteria ?? ''}（期限 ${l.terms?.deadline ?? ''}）`}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** 報酬条件方式の明細：固定委託料＋（確定ポイント×単価）＋AI利用料＋交通費。発行後は内訳を写しとして保存します。 */
+function TermsPaymentForm({ userId, start, end }: { userId: string; start: string; end: string }) {
+  const { state, act, busy } = useStore();
+  const month = start.slice(0, 7);
+  const id = `${userId}_${start}_${end}`;
+  const saved = state.paymentStatements.find((p) => p.id === id);
+  const person = state.users.find((u) => u.id === userId)!;
+  const live = statementLines(state, userId, month);
+  const [reissue, setReissue] = useState(!saved);
+  const [item, setItem] = useState<PaymentStatement>(
+    () =>
+      saved ?? {
+        id,
+        userId,
+        periodStart: start,
+        periodEnd: end,
+        aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
+        travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
+        pointRate: pointYen,
+        variableCap: noCap,
+        amountMode: 'points',
+        manualAmount: null,
+        fixedFee: suggestedFixedFee(state, userId),
+        changeReason: '',
+      },
+  );
+  const [reason, setReason] = useState('');
+  const [outputDate, setOutputDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [message, setMessage] = useState('');
+  const [working, setWorking] = useState(false);
+  const preview = { ...item, method: 'terms' as const, lines: live, changeReason: reason };
+  let result: ReturnType<typeof calculateTermsPayment> | undefined;
+  let error = '';
+  try {
+    result = calculateTermsPayment(preview);
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  const stale = !!saved && !sameLines(saved.lines ?? [], live);
+  const word = async (statement: PaymentStatement) => {
+    const blob = await (
+      await import('@/lib/payment-docx')
+    ).paymentDocx(statement, person.name, outputDate, state.pointAwards);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `支払明細_${person.name.replace(/[\\/:*?"<>|]/g, '_')}_${start}_${end}.docx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const submit = async (download: boolean) => {
+    setWorking(true);
+    setMessage('');
+    try {
+      if (saved && !reason.trim()) throw Error('発行済みの明細を訂正する理由を入力してください。');
+      await act({
+        type: 'payment',
+        payload: {
+          item: {
+            id,
+            userId,
+            periodStart: start,
+            periodEnd: end,
+            aiFee: item.aiFee,
+            travelCost: item.travelCost,
+            pointRate: pointYen,
+            variableCap: noCap,
+            fixedFee: item.fixedFee,
+            changeReason: reason,
+          },
+        },
+      });
+      setMessage(saved ? '訂正して再発行しました。' : '明細を発行しました。');
+      if (download) setMessage('発行しました。下の「Word出力」から出力できます。');
+      setReissue(false);
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  };
+  return (
+    <>
+      {saved?.calculation && (
+        <section className="detail-section" aria-label="発行済みの明細">
+          <h3>発行済みの明細（第{saved.revision ?? 1}版・発行時点の記録）</h3>
+          <p>
+            固定委託料 {yen(saved.fixedFee ?? 0)} ＋ 変動委託料 {yen(saved.calculation.variable)}（
+            {saved.calculation.points} pt × {yen(pointYen)}）＋ AI利用料 {yen(saved.aiFee)} ＋
+            交通費 {yen(saved.travelCost)}
+          </p>
+          <p>
+            <strong>支払合計：{yen(saved.calculation.total)}</strong>
+          </p>
+          <LinesTable lines={saved.lines ?? []} />
+          <p className="help-text">
+            金額・内訳・対象条件は発行時点の記録です。元の週報や工程を編集しても変わりません。変更が必要なときは、理由を記録して訂正（再発行）します。
+          </p>
+          {stale && (
+            <Notice text="発行後にポイントの確定・訂正がありました。訂正して再発行すると反映されます。" />
+          )}
+          <div className="form-grid">
+            <Field label="出力日">
+              <input
+                type="date"
+                required
+                value={outputDate}
+                onChange={(e) => setOutputDate(e.target.value)}
+              />
+            </Field>
+          </div>
+          <Button
+            variant="outline"
+            disabled={busy || working}
+            onClick={() => word(saved).catch((e) => setMessage(e.message))}
+          >
+            Word出力
+          </Button>
+          <Button variant="outline" disabled={busy || working} onClick={() => setReissue(!reissue)}>
+            {reissue ? '訂正をやめる' : '訂正して再発行'}
+          </Button>
+          <PaymentStateControl statement={saved} />
+        </section>
+      )}
+      {(!saved || reissue) && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'word');
+          }}
+        >
+          <h3>{saved ? '訂正して再発行' : `${person.name}の明細を発行`}</h3>
+          <p className="help-text">
+            {month}は報酬条件方式です。確定したポイント（提出日の月に計上）に1ポイント＝{pointYen}
+            円（税込）を掛けた変動委託料を、固定委託料・AI利用料・交通費に加えて支払います。週ごとの採点・その他加算は使用しません。
+          </p>
+          <div className="form-grid">
+            {(
+              [
+                ['fixedFee', '固定委託料（円）'],
+                ['aiFee', 'AI利用料（定額・円）'],
+                ['travelCost', '交通費（円）'],
+              ] as const
+            ).map(([key, label]) => (
+              <Field key={key} label={label}>
+                <input
+                  type="number"
+                  required
+                  min={0}
+                  max={100000000}
+                  step={1}
+                  value={Number.isNaN(item[key] ?? 0) ? '' : (item[key] ?? 0)}
+                  onChange={(e) => setItem({ ...item, [key]: e.target.valueAsNumber })}
+                />
+              </Field>
+            ))}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || working}
+            onClick={() =>
+              setItem({
+                ...item,
+                aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
+                travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
+              })
+            }
+          >
+            月額AI利用料・承認済み交通費を反映
+          </Button>
+          <h4>確定ポイントの内訳（現在）</h4>
+          <LinesTable lines={live} />
+          {result && (
+            <div aria-label="支払明細プレビュー">
+              <p>
+                固定委託料 {yen(item.fixedFee ?? 0)} ＋ 変動委託料 {yen(result.variable)}（
+                {result.points} pt × {yen(pointYen)}）＋ AI利用料 {yen(item.aiFee)} ＋ 交通費{' '}
+                {yen(item.travelCost)}
+              </p>
+              <p>
+                <strong>支払合計：{yen(result.total)}</strong>
+              </p>
+            </div>
+          )}
+          <Field label={saved ? '訂正の理由（必須）' : '備考（任意）'}>
+            <textarea
+              aria-label="変更理由"
+              maxLength={1000}
+              required={!!saved}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </Field>
+          <Notice text={error || message} />
+          <div className="form-actions">
+            <Button type="submit" value="save" disabled={busy || working || !!error}>
+              {saved ? '訂正して再発行' : '明細を発行'}
+            </Button>
+          </div>
+        </form>
+      )}
+      {saved && !reissue && <Notice text={message} />}
+    </>
+  );
+}
+
+/** 明細ごとの支払い状態。変更するたびに、誰がいつ・理由を履歴に残します。 */
+function PaymentStateControl({ statement }: { statement: PaymentStatement }) {
+  const { state, act, busy, user } = useStore();
+  const current = state.paymentStates.find((x) => x.id === statement.id);
+  const paid = current?.status === 'PAID';
+  const [memo, setMemo] = useState('');
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState('');
+  const own = statement.userId === user.id;
+  const send = async (status: 'PAID' | 'UNPAID') => {
+    setMessage('');
+    try {
+      await act({
+        type: 'paymentState',
+        payload: { statementId: statement.id, status, memo, reason },
+      });
+      setMemo('');
+      setReason('');
+      setMessage(status === 'PAID' ? '支払済みにしました。' : '支払済みを取り消しました。');
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+  return (
+    <div className="payment-history">
+      <h4>
+        支払い状態：
+        {paid
+          ? `支払済み（${format(current!.paidAt ?? current!.updatedAt, 'yyyy/MM/dd')}）`
+          : '未払い'}
+      </h4>
+      <p className="help-text">
+        月末締め・翌月15日払いです。状態を変えると、変更者・日時・理由を記録します。
+      </p>
+      {own ? (
+        <p className="help-text">自分の明細の支払い状態は、他の管理者が変更します。</p>
+      ) : (
+        <>
+          <Field label={paid ? '取り消しの理由（必須）' : 'メモ（任意）'}>
+            <input
+              value={paid ? reason : memo}
+              maxLength={1000}
+              onChange={(e) => (paid ? setReason(e.target.value) : setMemo(e.target.value))}
+            />
+          </Field>
+          {paid ? (
+            <Button
+              variant="outline"
+              disabled={busy || !reason.trim()}
+              onClick={() => send('UNPAID')}
+            >
+              支払済みを取り消す
+            </Button>
+          ) : (
+            <Button variant="outline" disabled={busy} onClick={() => send('PAID')}>
+              支払済みにする
+            </Button>
+          )}
+        </>
+      )}
+      {current?.history.map((h, i) => (
+        <p key={i} className="help-text">
+          {format(h.at, 'yyyy/MM/dd HH:mm')} · {state.users.find((u) => u.id === h.by)?.name} ·{' '}
+          {h.from === 'PAID' ? '支払済み' : '未払い'}→{h.to === 'PAID' ? '支払済み' : '未払い'}
+          {h.reason ? ` · ${h.reason}` : ''}
+        </p>
+      ))}
+      <Notice text={message} />
+    </div>
   );
 }

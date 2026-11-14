@@ -18,14 +18,17 @@ export function WbsStructureEditor({
   const [message, setMessage] = useState('');
   const [deleting, setDeleting] = useState(false);
   const parents = state.wbsItems
-    .filter((x) => x.level === level - 1)
+    .filter((x) => x.level === level - 1 && !x.archived)
     .sort((a, b) => a.order - b.order);
   const title = level === 1 ? '大工程名' : '中工程名';
+  const [archiving, setArchiving] = useState(false);
   const affected = new Set(item ? [item.id] : []);
   for (let depth = 0; depth < 2; depth++)
     state.wbsItems.forEach((x) => {
       if (x.parentId && affected.has(x.parentId)) affected.add(x.id);
     });
+  // 報酬条件が紐づく工程（子工程を含む）は削除できず、アーカイブのみ可能です。
+  const anchored = state.termAnchors.filter((a) => affected.has(a.missionId));
   return (
     <>
       <form
@@ -104,15 +107,56 @@ export function WbsStructureEditor({
           </Field>
         </div>
         <p className="help-text">
-          ポイントは中工程に設定します。獲得済みポイントは、工程の編集・削除では変わりません。
+          ここで設定する総ポイントは工程の目安です。報酬の条件（担当者・ポイント・達成条件）は「報酬」画面で別に提示し、工程を編集しても提示済みの条件・確定済みのポイントは変わりません。
         </p>
         <Button type="submit" disabled={busy || (!item && level > 1 && !parents.length)}>
           保存
         </Button>
       </form>
+      {item && !item.archived && (
+        <section className="detail-section">
+          {!archiving ? (
+            <Button variant="outline" disabled={busy} onClick={() => setArchiving(true)}>
+              この工程をアーカイブ
+            </Button>
+          ) : (
+            <>
+              <p>
+                「{item.title}」{affected.size > 1 ? `と子工程（合計${affected.size}件）` : ''}
+                を一覧から隠します。報酬条件・提出・確定済みのポイント・明細はそのまま残ります。
+              </p>
+              <Button variant="outline" disabled={busy} onClick={() => setArchiving(false)}>
+                キャンセル
+              </Button>
+              <Button
+                disabled={busy}
+                onClick={async () => {
+                  setMessage('');
+                  try {
+                    await act({
+                      type: 'wbsStructure',
+                      payload: { operation: 'archive', id: item.id },
+                    });
+                    close();
+                  } catch (error) {
+                    setMessage((error as Error).message);
+                  }
+                }}
+              >
+                アーカイブする
+              </Button>
+            </>
+          )}
+        </section>
+      )}
       {item && (
         <section className="detail-section">
-          {!deleting ? (
+          {anchored.length > 0 ? (
+            <p className="help-text">
+              報酬条件が紐づく工程（{anchored.length}
+              件）は、記録を残すため削除できません。「アーカイブ」を使ってください。
+            </p>
+          ) : !deleting ? (
             <Button variant="outline" disabled={busy} onClick={() => setDeleting(true)}>
               この工程を削除
             </Button>

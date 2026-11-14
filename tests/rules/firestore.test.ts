@@ -152,7 +152,7 @@ it('requires an exact 100% report and atomically links submission to status', as
     }),
   );
 });
-it('validates six-person integer approval, immutable point awards, separate cash and no duplicate approval', async () => {
+it('completes a six-person mission without awarding points and rejects retired mission awards', async () => {
   const base = createSeed(),
     m = base.wbsItems.find((m) => m.id === 'mission-2-2')!;
   await env.withSecurityRulesDisabled(async (c) => {
@@ -173,15 +173,23 @@ it('validates six-person integer approval, immutable point awards, separate cash
     { type: 'completion', payload: { missionId: m.id, baseVersion: 0, report: report(shares) } },
     base.users[0],
   );
-  const points = Object.fromEntries(m.assigneeIds.map((id, i) => [id, i === 0 ? 40 : 12])),
-    amounts = Object.fromEntries(m.assigneeIds.map((id, i) => [id, i === 0 ? 5000 : 1000]));
+  // 承認は工程の完了確認だけです。旧方式の points／amounts を渡しても、ポイントは付与されません。
   const approved = transition(
     submitted,
-    { type: 'review', payload: { missionId: m.id, decision: 'approve', points, amounts } },
+    {
+      type: 'review',
+      payload: {
+        missionId: m.id,
+        decision: 'approve',
+        points: Object.fromEntries(m.assigneeIds.map((id) => [id, 1])),
+      },
+    },
     base.users[3],
   );
+  expect(approved.pointAwards.filter((a) => a.missionId === m.id)).toHaveLength(0);
+  expect(approved.wbsItems.find((x) => x.id === m.id)?.finalPoints).toEqual({});
   const db = as('demo-owner');
-  async function approve(overrides?: Record<string, unknown>) {
+  async function approve(overrides?: Record<string, unknown>, award = false) {
     const batch = writeBatch(db);
     batch.set(doc(db, 'wbsItems', m.id), {
       ...body(approved.wbsItems.find((x) => x.id === m.id)!),
@@ -191,27 +199,29 @@ it('validates six-person integer approval, immutable point awards, separate cash
       doc(db, 'completionReports', m.id),
       body(approved.completionReports.find((x) => x.id === m.id)!),
     );
-    for (const a of approved.pointAwards.filter((a) => a.missionId === m.id))
-      batch.set(doc(db, 'pointAwards', a.id), body(a));
-    batch.set(
-      doc(db, 'rewardPrivate', m.id),
-      body(approved.rewardPrivate.find((r) => r.id === m.id)!),
-    );
+    if (award)
+      batch.set(doc(db, 'pointAwards', `${m.id}_demo-aoki`), {
+        missionId: m.id,
+        userId: 'demo-aoki',
+        points: 40,
+        awardedAt: approved.wbsItems.find((x) => x.id === m.id)!.completedAt,
+        approvedBy: 'demo-owner',
+      });
     return batch.commit();
   }
-  await assertFails(approve({ finalPoints: { ...points, 'demo-aoki': 41 } }));
-  await assertFails(approve({ finalPoints: { ...points, 'demo-aoki': 39.5 } }));
+  // 点数の付与（旧方式）と、finalPoints の書き込みは拒否されます。
+  await assertFails(approve({ finalPoints: { 'demo-aoki': 40 } }, true));
+  await assertFails(approve({ finalPoints: { 'demo-aoki': 40 } }));
   // Copy exact submitted timestamps from the real document: owner may only change review fields.
   const real = (await getDoc(doc(db, 'completionReports', m.id))).data()!;
   Object.assign(
     approved.completionReports.find((r) => r.id === m.id)!,
     { submittedAt: real.submittedAt },
   );
+  await assertFails(approve(undefined, true));
   await assertSucceeds(approve());
-  await assertFails(updateDoc(doc(db, 'pointAwards', `${m.id}_demo-aoki`), { points: 99 }));
-  await assertFails(approve());
   const visible = await getDocs(collection(as('demo-aoki'), 'pointAwards'));
-  expect(visible.docs.filter((d) => d.data().missionId === m.id)).toHaveLength(6);
+  expect(visible.docs.filter((d) => d.data().missionId === m.id)).toHaveLength(0);
 });
 it('refuses direct mission completion', async () => {
   await assertFails(
@@ -306,9 +316,10 @@ it('persists real client transactions: edits, collaborative report, Owner approv
       ownerDb as unknown as Firestore,
     ),
   );
-  expect((await snapshot()).pointAwards.filter((a) => a.missionId === 'mission-2-2')).toHaveLength(
-    3,
-  );
+  // 承認は工程の完了確認のみです（ポイントは報酬条件の承認で確定します）。
+  const after = await snapshot();
+  expect(after.wbsItems.find((m) => m.id === 'mission-2-2')?.status).toBe('COMPLETED');
+  expect(after.pointAwards.filter((a) => a.missionId === 'mission-2-2')).toHaveLength(0);
 });
 
 it('defaults to the requested 0-s0g0.com domain without granting Owner automatically', async () => {
@@ -976,7 +987,7 @@ it('management can approve a participant-created mission without a private rewar
     ),
   );
   expect((await getDoc(doc(db, 'wbsItems', mission.id))).data()?.status).toBe('COMPLETED');
-  expect((await getDoc(doc(db, 'rewardPrivate', mission.id))).data()?.totalAmount).toBe(0);
+  expect((await getDoc(doc(db, 'rewardPrivate', mission.id))).exists()).toBe(false);
 });
 
 it('weekly scores are capped at 100 and extra points are management-only', async () => {

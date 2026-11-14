@@ -34,7 +34,7 @@ function draft(): CompletionReport {
   };
 }
 describe('shared completion and integer point awards', () => {
-  it('shares a draft, detects concurrent editing, validates percentages and awards once', () => {
+  it('shares a draft, detects concurrent editing, validates percentages and completes once', () => {
     let s = createSeed();
     const [a, b, , owner] = s.users;
     s = transition(
@@ -96,12 +96,10 @@ describe('shared completion and integer point awards', () => {
     };
     expect(() => transition(s, action, a)).toThrow('Owner');
     s = transition(s, action, owner);
-    expect(s.pointAwards.filter((a) => a.missionId === 'mission-2-2').map((a) => a.points)).toEqual(
-      [50, 30, 20],
-    );
-    expect(s.rewardPrivate.find((r) => r.id === 'mission-2-2')?.allocations['demo-aoki']).toBe(
-      4000,
-    );
+    // 工程の完了確認のみ。ポイントは報酬条件の提出・承認で確定するため、ここでは付与されない。
+    expect(s.wbsItems.find((m) => m.id === 'mission-2-2')?.status).toBe('COMPLETED');
+    expect(s.pointAwards.filter((a) => a.missionId === 'mission-2-2')).toHaveLength(0);
+    expect(s.rewardPrivate.find((r) => r.id === 'mission-2-2')?.allocations).toEqual({});
     expect(() => transition(s, action, owner)).toThrow();
     expect(
       effectiveStatus(

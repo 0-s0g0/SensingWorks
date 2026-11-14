@@ -2,6 +2,8 @@
 import { AccordionCard } from './ui/accordion-card';
 import { TravelPage } from './travel';
 import { MonthlyManagement } from './monthly-management';
+import { RewardsAdmin, RewardsPage } from './rewards';
+import { correctionKinds, termsStartDate } from '@/lib/rewards';
 import { canManage } from '@/lib/domain';
 import { isParticipant } from '@/lib/domain';
 import { downloadCsv, weeklyCsv } from '@/lib/csv';
@@ -21,6 +23,7 @@ import {
   FileText,
   CalendarDays,
   Trophy,
+  Coins,
   Settings2,
   Menu,
   LogOut,
@@ -63,6 +66,7 @@ const nav = [
   { href: '/reports', name: '週報', icon: FileText },
   { href: '/availability', name: 'MID.予定', icon: CalendarDays },
   { href: '/travel', name: '交通費', icon: FileText },
+  { href: '/rewards', name: '報酬', icon: Coins },
   { href: '/profile', name: 'マイ実績', icon: Trophy },
 ];
 export function Workspace() {
@@ -116,6 +120,7 @@ function Shell() {
   else if (path === '/reports') content = <ReportsPage />;
   else if (path === '/availability') content = <AvailabilityPage />;
   else if (path === '/travel') content = <TravelPage key={user.id} />;
+  else if (path === '/rewards') content = <RewardsPage />;
   else if (path === '/profile') content = <ProfilePage />;
   else if (path === '/admin' && canManage(user)) content = <AdminPage />;
   else
@@ -535,6 +540,15 @@ function WeeklyAward({ week, person }: { week: string; person: string }) {
   const [note, setNote] = useState(award?.note ?? '');
   const [message, setMessage] = useState('');
   const name = state.users.find((u) => u.id === person)?.name ?? '';
+  if (week >= termsStartDate)
+    return (
+      <>
+        <h2>この週の点数</h2>
+        <p>
+          新方式では、週ごとの採点は行いません。報酬は事前に提示した条件への成果提出と承認で確定します。
+        </p>
+      </>
+    );
   if (!canAward)
     return (
       <>
@@ -591,9 +605,7 @@ function WeeklyAward({ week, person }: { week: string; person: string }) {
       <Button type="submit" disabled={busy}>
         点数を保存
       </Button>
-      <p className="help-text">
-        点数とコメントは全メンバーに表示されます。月の上限を超えた分は翌月に繰り越します。
-      </p>
+      <p className="help-text">旧方式の記録です。点数とコメントは全メンバーに表示されます。</p>
       <Notice text={message} />
     </form>
   );
@@ -695,6 +707,8 @@ function ProfilePage() {
       isParticipant(user) ? user.id : (state.users.find(isParticipant)?.id ?? ''),
     ),
     awards = state.pointAwards.filter((a) => a.userId === person),
+    ledger = state.rewardLedger.filter((l) => l.userId === person),
+    corrections = state.rewardCorrections.filter((c) => c.userId === person),
     done = missionsOf(state).filter(
       (m) => m.status === 'COMPLETED' && m.assigneeIds.includes(person),
     );
@@ -747,7 +761,28 @@ function ProfilePage() {
         <p>
           累計 {earnedPoints(state, person)}pt · 完了 {done.length}件
         </p>
-        {awards.length ? (
+        {ledger.map((l) => (
+          <div className="award-row" key={l.id}>
+            <span>
+              {l.wbsCode} {l.missionTitle}（報酬条件・版{l.termVersion}）
+            </span>
+            <strong>{l.points}pt</strong>
+            <span>{format(l.approvedAt, 'yyyy/MM/dd')}</span>
+          </div>
+        ))}
+        {corrections.map((c) => (
+          <div className="award-row" key={c.id}>
+            <span>
+              訂正（{correctionKinds[c.kind]}）· {c.reason}
+            </span>
+            <strong>
+              {c.deltaPoints > 0 ? '+' : ''}
+              {c.deltaPoints}pt
+            </strong>
+            <span>{format(c.createdAt, 'yyyy/MM/dd')}</span>
+          </div>
+        ))}
+        {awards.length || ledger.length ? (
           awards.map((a) => {
             const m = state.wbsItems.find((m) => m.id === a.missionId);
             return (
@@ -763,7 +798,7 @@ function ProfilePage() {
                   </Link>
                 )}
                 <strong>{a.points}pt</strong>
-                <span>{format(a.awardedAt, 'yyyy/MM/dd')}</span>
+                <span>{format(a.awardedAt, 'yyyy/MM/dd')}（旧方式）</span>
               </div>
             );
           })
@@ -777,7 +812,7 @@ function ProfilePage() {
 function AdminPage() {
   const { state, user, demo, act, busy } = useStore(),
     [selectedMission, setSelectedMission] = useState<string | null>(null),
-    [tab, setTab] = useState<'settlement' | 'reviews' | 'accounts'>('settlement'),
+    [tab, setTab] = useState<'settlement' | 'rewards' | 'reviews' | 'accounts'>('settlement'),
     [message, setMessage] = useState(''),
     [domains, setDomains] = useState(defaultAccess.allowedDomains.join('\n')),
     [emails, setEmails] = useState(''),
@@ -797,6 +832,7 @@ function AdminPage() {
   const waiting = missionsOf(state).filter((m) =>
     ['REPORT_SUBMITTED', 'REVIEW'].includes(m.status),
   );
+  const submitted = state.rewardSubmissions.filter((x) => x.status === 'SUBMITTED').length;
   return (
     <>
       <PageHeading
@@ -816,6 +852,7 @@ function AdminPage() {
         {(
           [
             ['settlement', '月末精算'],
+            ['rewards', '報酬条件'],
             ['reviews', '申請・レビュー'],
             ['accounts', 'アカウント設定'],
           ] as const
@@ -847,6 +884,7 @@ function AdminPage() {
             }}
           >
             {label}
+            {id === 'rewards' && submitted > 0 && <span className="tab-count">{submitted}</span>}
             {id === 'reviews' && waiting.length > 0 && (
               <span className="tab-count">{waiting.length}</span>
             )}
@@ -863,6 +901,14 @@ function AdminPage() {
       </div>
       <div
         role="tabpanel"
+        id="admin-panel-rewards"
+        aria-labelledby="admin-tab-rewards"
+        hidden={tab !== 'rewards'}
+      >
+        {tab === 'rewards' && <RewardsAdmin />}
+      </div>
+      <div
+        role="tabpanel"
         id="admin-panel-reviews"
         aria-labelledby="admin-tab-reviews"
         hidden={tab !== 'reviews'}
@@ -871,7 +917,10 @@ function AdminPage() {
           <MissionTable items={waiting} onOpen={setSelectedMission} />
         </AccordionCard>
         <WeeklyMatrix collapsible />
-        <AccordionCard title="Owner専用・内部報酬">
+        <AccordionCard title="Owner専用・内部報酬（旧方式の記録）">
+          <p className="help-text">
+            以前の方式（中工程の承認時にポイント・内部報酬を配分）の記録です。新方式では、ポイントは「報酬条件」の承認で確定し、ここへの新しい付与は発生しません。
+          </p>
           <div className="table-wrap">
             <table>
               <thead>
@@ -940,7 +989,7 @@ function AdminPage() {
         hidden={tab !== 'accounts'}
       >
         <LoginHistory />
-        {missionsOf(state).length < 57 && (
+        {state.wbsItems.filter((m) => m.level === 2).length < 57 && (
           <AccordionCard title="プロジェクトの初期設定">
             <p>
               9大工程・57中工程の添付WBSを登録します。既存の工程は保持し、未登録分のみ追加します。開始日・期限・担当は未設定、内部報酬は未確定の0円で登録します。

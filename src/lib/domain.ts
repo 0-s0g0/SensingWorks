@@ -6,6 +6,32 @@ import {
   type PaymentRevision,
 } from './payment';
 import { extraAwardId, validMonth, weekMaxPoints, weeklyAwardId } from './points';
+import {
+  correctionKinds,
+  correctionMonthOf,
+  countedMonthOf,
+  firstTermId,
+  maxTermsPerPair,
+  sameTerms,
+  startConfirmed,
+  statementLines,
+  termsOf,
+  termsStartDate,
+  termsStartMonth,
+  usesTerms,
+  validateTerms,
+  type CorrectionKind,
+  type PaymentState,
+  type RewardComment,
+  type RewardCorrection,
+  type RewardLedger,
+  type RewardSubmission,
+  type RewardTerm,
+  type TermAnchor,
+  type TermContent,
+  type TermHistory,
+  type TermState,
+} from './rewards';
 import { addDays, startOfWeek } from 'date-fns';
 import { format, jstDate } from './time';
 export type Status =
@@ -57,6 +83,8 @@ export type WbsItem = {
   completedAt: string | null;
   approvedBy: string | null;
   finalPoints: Record<string, number>;
+  /** アーカイブした工程。報酬条件が紐づく工程は削除せず、アーカイブして一覧から隠します。 */
+  archived?: boolean;
 };
 export type Mission = WbsItem;
 export type TaskAssignment = {
@@ -148,6 +176,13 @@ export type State = {
   rewardPrivate: RewardPrivate[];
   paymentStatements: PaymentStatement[];
   paymentRevisions: PaymentRevision[];
+  rewardTerms: RewardTerm[];
+  termAnchors: TermAnchor[];
+  rewardSubmissions: RewardSubmission[];
+  rewardLedger: RewardLedger[];
+  rewardCorrections: RewardCorrection[];
+  rewardComments: RewardComment[];
+  paymentStates: PaymentState[];
   aiFeeSettings: { id: string; monthlyFee: number }[];
   travelClaims: TravelClaim[];
   travelDeclarations: { id: string; userId: string; month: string; status: 'NONE' | 'CANCELLED' }[];
@@ -170,6 +205,13 @@ export type Action = {
     | 'aiFeeSetting'
     | 'weeklyAward'
     | 'extraAward'
+    | 'termSave'
+    | 'termAck'
+    | 'rewardSubmit'
+    | 'rewardDecide'
+    | 'rewardComment'
+    | 'rewardCorrect'
+    | 'paymentState'
     | 'userNumber'
     | 'payment'
     | 'travelDeclaration'
@@ -220,13 +262,20 @@ export const emptyState = (): State => ({
   rewardPrivate: [],
   paymentStatements: [],
   paymentRevisions: [],
+  rewardTerms: [],
+  termAnchors: [],
+  rewardSubmissions: [],
+  rewardLedger: [],
+  rewardCorrections: [],
+  rewardComments: [],
+  paymentStates: [],
   aiFeeSettings: [],
   travelClaims: [],
   travelDeclarations: [],
   travelTemplates: [],
   activityLogs: [],
 });
-export const missionsOf = (s: State) => s.wbsItems.filter((m) => m.level === 2);
+export const missionsOf = (s: State) => s.wbsItems.filter((m) => m.level === 2 && !m.archived);
 export const canUnlock = (m: WbsItem, all: WbsItem[]) =>
   m.dependencyIds.every((id) => all.some((x) => x.id === id && x.status === 'COMPLETED'));
 export const effectiveStatus = (m: WbsItem, all: WbsItem[]): Status => {
@@ -240,8 +289,11 @@ export const effectiveStatus = (m: WbsItem, all: WbsItem[]): Status => {
 };
 export const phaseName = (s: State, m: WbsItem) =>
   s.wbsItems.find((p) => p.id === m.parentId)?.title ?? '—';
+/** 累計ポイント＝旧方式の記録（週次・その他加算・中工程）＋新方式で確定した報酬と訂正。 */
 export const earnedPoints = (s: State, id: string) =>
-  s.pointAwards.filter((a) => a.userId === id).reduce((n, a) => n + a.points, 0);
+  s.pointAwards.filter((a) => a.userId === id).reduce((n, a) => n + a.points, 0) +
+  s.rewardLedger.filter((l) => l.userId === id).reduce((n, l) => n + l.points, 0) +
+  s.rewardCorrections.filter((c) => c.userId === id).reduce((n, c) => n + c.deltaPoints, 0);
 export function integer(value: unknown, label: string, min = 0) {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > 100000000)
     throw Error(`${label}は${min}以上の整数で入力してください。`);
@@ -304,6 +356,12 @@ export function transition(state: State, action: Action, actor: Profile): State 
   const assigned = (m: WbsItem) => {
     if (!isParticipant(actor) || !m.assigneeIds.includes(actor.id))
       throw Error('担当者のみ操作できます。');
+  };
+  // 報酬条件を作成済みの担当者は、WBSの編集で外せません（担当者・点数は条件に固定されます）。
+  // Firestoreルールも、その担当者の最初の条件（#1）の有無で同じ判定をします。
+  const keepsTermHolders = (missionId: string, ids: string[]) => {
+    if (s.rewardTerms.some((t) => t.missionId === missionId && !ids.includes(t.userId)))
+      throw Error('報酬条件を作成済みの担当者は外せません。');
   };
   switch (action.type) {
     case 'travelDeclaration': {
@@ -409,6 +467,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
         weekOf(new Date(`${weekStart}T12:00:00+09:00`)) !== weekStart
       )
         throw Error('週の開始日（月曜日）を確認してください。');
+      if (weekStart >= termsStartDate)
+        throw Error(`${termsStartMonth}以降は報酬条件方式のため、週ごとの採点は使用できません。`);
       integer(p.points, '点数');
       if ((p.points as number) > weekMaxPoints)
         throw Error(`週の点数は${weekMaxPoints}点満点です。`);
@@ -435,6 +495,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
         month = String(p.month ?? ''),
         note = String(p.note ?? '').trim();
       if (!validMonth(month)) throw Error('対象月を確認してください。');
+      if (usesTerms(month))
+        throw Error(`${termsStartMonth}以降は報酬条件方式のため、その他加算は使用できません。`);
       if (!s.users.some((u) => u.id === userId && isParticipant(u) && u.active))
         throw Error('対象者が見つかりません。');
       integer(p.points, '点数');
@@ -464,6 +526,16 @@ export function transition(state: State, action: Action, actor: Profile): State 
       const person = s.users.find((u) => u.id === item.userId && isParticipant(u));
       if (!person) throw Error('対象者が見つかりません。');
       const previous = s.paymentStatements.find((x) => x.id === item.id);
+      const month = String(item.periodStart ?? '').slice(0, 7);
+      // 旧方式で発行済みの明細は、新方式の開始月以降でも理由付きで再発行（訂正）できます。
+      const legacyReissue = !!previous && previous.method !== 'terms';
+      const termsMonth = usesTerms(month) && !legacyReissue;
+      if (
+        (termsMonth || (legacyReissue && item.periodEnd >= termsStartDate)) &&
+        previous &&
+        !String(item.changeReason ?? '').trim()
+      )
+        throw Error('発行済みの明細を訂正する理由を入力してください。');
       const saved = preparePayment(
         item,
         s.pointAwards,
@@ -471,6 +543,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
         actor.id,
         now,
         (previous?.revision ?? 0) + 1,
+        termsMonth ? statementLines(s, item.userId, month) : undefined,
+        legacyReissue,
       );
       const withoutId = ({ id: _id, ...data }: PaymentStatement) => data;
       s.paymentRevisions.push({
@@ -480,6 +554,389 @@ export function transition(state: State, action: Action, actor: Profile): State 
         after: withoutId(saved),
       });
       s.paymentStatements = [...s.paymentStatements.filter((x) => x.id !== item.id), saved];
+      break;
+    }
+    case 'termSave': {
+      owner();
+      const op = String(p.operation);
+      const notSelf = (userId: string) => {
+        if (userId === actor.id)
+          throw Error('自分自身の報酬条件は操作できません。他の管理者が行ってください。');
+      };
+      const assignable = (m: WbsItem | undefined, userId: string) => {
+        if (
+          !m ||
+          m.level !== 2 ||
+          !m.assigneeIds.includes(userId) ||
+          !s.users.some((u) => u.id === userId && u.active && isParticipant(u))
+        )
+          throw Error('この工程の担当者に決まっているメンバーを選んでください。');
+      };
+      if (op === 'create') {
+        const m = mission();
+        if (m.archived) throw Error('アーカイブした工程には条件を作成できません。');
+        const userId = String(p.userId ?? '');
+        notSelf(userId);
+        assignable(m, userId);
+        const origin = p.origin === 'legacy' ? 'legacy' : 'new';
+        const legacyNote = String(p.legacyNote ?? '').trim();
+        const started = ['IN_PROGRESS', 'REPORT_SUBMITTED', 'REVIEW', 'REVISION', 'COMPLETED'];
+        if (origin === 'legacy') {
+          if (!legacyNote || legacyNote.length > 2000)
+            throw Error('既存案件の経緯を2,000文字以内で入力してください。');
+          if (s.pointAwards.some((a) => a.missionId === m.id && a.userId === userId))
+            throw Error('この工程は旧方式でポイントを付与済みです。新方式では計上しません。');
+        } else if (started.includes(m.status) || legacyNote)
+          throw Error('着手済みの工程は、既存案件として整理してください。');
+        const same = s.rewardTerms.filter((t) => t.missionId === m.id && t.userId === userId);
+        if (same.length >= maxTermsPerPair)
+          throw Error(`同じ工程・担当者の条件は${maxTermsPerPair}件までです。`);
+        if (!s.termAnchors.some((a) => a.missionId === m.id))
+          s.termAnchors.push({
+            id: m.id,
+            missionId: m.id,
+            missionTitle: m.title,
+            wbsCode: m.wbsCode,
+            createdAt: now,
+          });
+        s.rewardTerms.push({
+          id: `${m.id}_${userId}_${same.length + 1}`,
+          missionId: m.id,
+          userId,
+          missionTitle: m.title,
+          wbsCode: m.wbsCode,
+          origin,
+          legacyNote: origin === 'legacy' ? legacyNote : '',
+          draft: validateTerms(p.content),
+          version: 0,
+          proposed: null,
+          effective: null,
+          state: 'DRAFT',
+          attempts: 0,
+          createdBy: actor.id,
+          createdAt: now,
+          history: [],
+        });
+        break;
+      }
+      const t = s.rewardTerms.find((x) => x.id === p.id);
+      if (!t) throw Error('報酬条件が見つかりません。');
+      notSelf(t.userId);
+      const push = (
+        kind: TermHistory['kind'],
+        reason: string,
+        before: TermContent | null,
+        after: TermContent | null,
+        stateBefore: TermState,
+      ) =>
+        t.history.push({
+          kind,
+          at: now,
+          by: actor.id,
+          reason,
+          stateBefore,
+          stateAfter: t.state,
+          before,
+          after,
+        });
+      if (op === 'draft') {
+        if (t.state !== 'DRAFT')
+          throw Error('提示後の条件は、変更理由を添えて「条件を変更」から更新してください。');
+        t.draft = validateTerms(p.content);
+        break;
+      }
+      if (op === 'present') {
+        if (t.state !== 'DRAFT' || !t.draft) throw Error('提示できるのは下書きの条件のみです。');
+        assignable(
+          s.wbsItems.find((x) => x.id === t.missionId),
+          t.userId,
+        );
+        if (
+          t.origin === 'legacy' &&
+          s.pointAwards.some((a) => a.missionId === t.missionId && a.userId === t.userId)
+        )
+          throw Error('この工程は旧方式でポイントを付与済みです。新方式では計上しません。');
+        const content: TermContent = {
+          ...validateTerms(t.draft),
+          version: 1,
+          presentedBy: actor.id,
+          presentedAt: now,
+          reason: '',
+        };
+        const before = t.state;
+        t.proposed = content;
+        t.version = 1;
+        t.draft = null;
+        t.state = 'PRESENTED';
+        push('present', '', null, content, before);
+        break;
+      }
+      if (op === 'change') {
+        if (t.state === 'SUBMITTED')
+          throw Error('提出済みです。先に承認または差し戻してから条件を変更してください。');
+        if (t.state === 'CONFIRMED')
+          throw Error('確定済みの報酬は条件を変更できません。訂正を記録してください。');
+        if (t.state !== 'PRESENTED') throw Error('下書きは直接編集してください。');
+        const reason = String(p.reason ?? '').trim();
+        if (!reason || reason.length > 1000)
+          throw Error('変更理由を1,000文字以内で入力してください。');
+        const content = validateTerms(p.content);
+        const latest = t.proposed ?? t.effective;
+        if (latest && sameTerms(termsOf(latest), content)) throw Error('変更内容がありません。');
+        const next: TermContent = {
+          ...content,
+          version: t.version + 1,
+          presentedBy: actor.id,
+          presentedAt: now,
+          reason,
+        };
+        const before = t.state;
+        t.version = next.version;
+        t.proposed = next;
+        // 担当者が再確認するまで、現在有効な条件（effective）は変えません。
+        push('change', reason, latest ?? null, next, before);
+        break;
+      }
+      throw Error('操作が不正です。');
+    }
+    case 'termAck': {
+      const t = s.rewardTerms.find((x) => x.id === p.id);
+      if (!t) throw Error('報酬条件が見つかりません。');
+      if (!isParticipant(actor) || t.userId !== actor.id)
+        throw Error('担当者本人のみ確認できます。');
+      if (t.state !== 'PRESENTED' || !t.proposed) throw Error('確認待ちの条件がありません。');
+      const proposed = t.proposed;
+      t.effective = { ...proposed, ackedBy: actor.id, ackedAt: now };
+      t.proposed = null;
+      t.history.push({
+        kind: 'ack',
+        at: now,
+        by: actor.id,
+        reason: '',
+        stateBefore: t.state,
+        stateAfter: t.state,
+        before: proposed,
+        after: t.effective,
+      });
+      break;
+    }
+    case 'rewardSubmit': {
+      const t = s.rewardTerms.find((x) => x.id === p.termId);
+      if (!t) throw Error('報酬条件が見つかりません。');
+      if (!isParticipant(actor) || t.userId !== actor.id)
+        throw Error('担当者本人のみ提出できます。');
+      if (t.state !== 'PRESENTED' || !t.effective)
+        throw Error('提出できる状態ではありません。条件の確認が済んでいるか確認してください。');
+      if (t.proposed)
+        throw Error('条件が変更されています。新しい条件を確認してから提出してください。');
+      const workSummary = String(p.workSummary ?? '').trim(),
+        note = String(p.note ?? '').trim();
+      if (!workSummary || workSummary.length > 5000)
+        throw Error('作業内容を5,000文字以内で入力してください。');
+      if (note.length > 2000) throw Error('補足事項は2,000文字以内で入力してください。');
+      const links = (Array.isArray(p.links) ? p.links : []).map((x) => String(x).trim());
+      if (
+        links.length > 10 ||
+        links.some((x) => !x || x.length > 2000 || !/^https?:\/\/[^\s]+$/.test(x))
+      )
+        throw Error('成果物・保存先のリンクは、httpまたはhttpsで10件まで入力してください。');
+      const reportIds = [...new Set((Array.isArray(p.reportIds) ? p.reportIds : []).map(String))];
+      if (
+        reportIds.length > 12 ||
+        reportIds.some((id) => !s.weeklyReports.some((r) => r.id === id && r.userId === actor.id))
+      )
+        throw Error('関連する週報は、自分の週報から12件まで選んでください。');
+      const attempt = t.attempts + 1;
+      const submission: RewardSubmission = {
+        id: `${t.id}_s${attempt}`,
+        termId: t.id,
+        missionId: t.missionId,
+        userId: actor.id,
+        termVersion: t.effective.version,
+        attempt,
+        workSummary,
+        links,
+        reportIds,
+        note,
+        submittedAt: now,
+        status: 'SUBMITTED',
+        decidedBy: null,
+        decidedAt: null,
+        decisionReason: '',
+      };
+      const before = t.state;
+      t.state = 'SUBMITTED';
+      t.attempts = attempt;
+      t.history.push({
+        kind: 'submit',
+        at: now,
+        by: actor.id,
+        reason: '',
+        stateBefore: before,
+        stateAfter: t.state,
+        before: t.effective,
+        after: t.effective,
+      });
+      s.rewardSubmissions.push(submission);
+      break;
+    }
+    case 'rewardDecide': {
+      owner();
+      if ('points' in p || 'amount' in p || 'amounts' in p)
+        throw Error('承認時にポイントは変更できません。事前に提示した条件のポイントが確定します。');
+      const sub = s.rewardSubmissions.find((x) => x.id === p.submissionId);
+      if (!sub || sub.status !== 'SUBMITTED') throw Error('確認待ちの提出がありません。');
+      if (sub.userId === actor.id)
+        throw Error('自分の報酬は承認できません。他の管理者が行ってください。');
+      const t = s.rewardTerms.find((x) => x.id === sub.termId);
+      if (!t || t.state !== 'SUBMITTED' || t.attempts !== sub.attempt || !t.effective)
+        throw Error('この提出はすでに処理されています。');
+      const reason = String(p.reason ?? '').trim();
+      if (reason.length > 2000) throw Error('理由は2,000文字以内で入力してください。');
+      const before = t.state;
+      if (p.decision === 'reject') {
+        if (!reason) throw Error('差し戻しの理由を入力してください。');
+        sub.status = 'REJECTED';
+        sub.decidedBy = actor.id;
+        sub.decidedAt = now;
+        sub.decisionReason = reason;
+        t.state = 'PRESENTED';
+        t.history.push({
+          kind: 'reject',
+          at: now,
+          by: actor.id,
+          reason,
+          stateBefore: before,
+          stateAfter: t.state,
+          before: t.effective,
+          after: t.effective,
+        });
+        break;
+      }
+      if (p.decision !== 'approve') throw Error('承認か差し戻しを選択してください。');
+      if (s.rewardLedger.some((l) => l.id === t.id || l.termId === t.id))
+        throw Error('この条件のポイントはすでに確定しています。');
+      if (sub.termVersion !== t.effective.version)
+        throw Error('提出時と条件の版が一致しません。確認し直してください。');
+      sub.status = 'APPROVED';
+      sub.decidedBy = actor.id;
+      sub.decidedAt = now;
+      sub.decisionReason = reason;
+      t.state = 'CONFIRMED';
+      s.rewardLedger.push({
+        id: t.id,
+        termId: t.id,
+        missionId: t.missionId,
+        userId: t.userId,
+        missionTitle: t.missionTitle,
+        wbsCode: t.wbsCode,
+        origin: t.origin,
+        termVersion: t.effective.version,
+        terms: termsOf(t.effective),
+        points: t.effective.points,
+        submissionId: sub.id,
+        submittedAt: sub.submittedAt,
+        approvedAt: now,
+        approvedBy: actor.id,
+        countedMonth: countedMonthOf(sub.submittedAt),
+      });
+      t.history.push({
+        kind: 'approve',
+        at: now,
+        by: actor.id,
+        reason,
+        stateBefore: before,
+        stateAfter: t.state,
+        before: t.effective,
+        after: t.effective,
+      });
+      break;
+    }
+    case 'rewardComment': {
+      if (actor.role !== 'LEADER' && !canManage(actor))
+        throw Error('LEADERまたは管理者のみコメントできます。');
+      const sub = s.rewardSubmissions.find((x) => x.id === p.submissionId);
+      if (!sub) throw Error('提出が見つかりません。');
+      if (sub.userId === actor.id) throw Error('自分の提出にはコメントできません。');
+      const text = String(p.text ?? '').trim();
+      if (!text || text.length > 2000) throw Error('コメントを2,000文字以内で入力してください。');
+      s.rewardComments.push({
+        id: `${actor.id}_${uid()}`,
+        submissionId: sub.id,
+        termId: sub.termId,
+        userId: sub.userId,
+        authorId: actor.id,
+        text,
+        createdAt: now,
+      });
+      break;
+    }
+    case 'rewardCorrect': {
+      owner();
+      const ledger = s.rewardLedger.find((l) => l.id === p.ledgerId);
+      if (!ledger) throw Error('訂正する確定済み報酬が見つかりません。');
+      if (ledger.userId === actor.id)
+        throw Error('自分の報酬は訂正できません。他の管理者が行ってください。');
+      const kind = String(p.kind) as CorrectionKind;
+      if (!(kind in correctionKinds)) throw Error('訂正の種類を選択してください。');
+      const reason = String(p.reason ?? '').trim();
+      if (!reason || reason.length > 2000)
+        throw Error('訂正の理由を2,000文字以内で入力してください。');
+      const delta = p.deltaPoints;
+      if (
+        typeof delta !== 'number' ||
+        !Number.isSafeInteger(delta) ||
+        delta === 0 ||
+        Math.abs(delta) > 1000000
+      )
+        throw Error('訂正するポイントは0以外の整数で入力してください。');
+      const done = s.rewardCorrections.filter((c) => c.ledgerId === ledger.id);
+      if (ledger.points + done.reduce((n, c) => n + c.deltaPoints, 0) + delta < 0)
+        throw Error('訂正後のポイントが0未満になります。');
+      s.rewardCorrections.push({
+        id: `${ledger.id}_c${done.length + 1}`,
+        ledgerId: ledger.id,
+        termId: ledger.termId,
+        userId: ledger.userId,
+        deltaPoints: delta,
+        kind,
+        reason,
+        createdBy: actor.id,
+        createdAt: now,
+        countedMonth: correctionMonthOf(now),
+      });
+      break;
+    }
+    case 'paymentState': {
+      owner();
+      const statement = s.paymentStatements.find((x) => x.id === p.statementId);
+      if (!statement?.calculation) throw Error('発行済みの明細がありません。');
+      if (statement.userId === actor.id)
+        throw Error('自分の明細の支払い状態は変更できません。他の管理者が行ってください。');
+      const to = String(p.status);
+      if (to !== 'PAID' && to !== 'UNPAID') throw Error('支払い状態が不正です。');
+      const old = s.paymentStates.find((x) => x.id === statement.id);
+      const from = old?.status ?? 'UNPAID';
+      if (from === to) throw Error('すでにその状態です。');
+      const reason = String(p.reason ?? '').trim();
+      const memo = String(p.memo ?? '').trim();
+      if (reason.length > 1000 || memo.length > 1000)
+        throw Error('理由・メモは1,000文字以内で入力してください。');
+      if (to === 'UNPAID' && !reason) throw Error('支払済みを取り消す理由を入力してください。');
+      s.paymentStates = [
+        ...s.paymentStates.filter((x) => x.id !== statement.id),
+        {
+          id: statement.id,
+          statementId: statement.id,
+          userId: statement.userId,
+          status: to,
+          paidAt: to === 'PAID' ? now : null,
+          memo,
+          updatedBy: actor.id,
+          updatedAt: now,
+          history: [...(old?.history ?? []), { at: now, by: actor.id, from, to, reason }],
+        },
+      ];
       break;
     }
     case 'schedule': {
@@ -505,6 +962,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
         throw Error('担当者は有効なメンバーから最大6人まで選んでください。');
       if (ids.length ? !primaryId || !ids.includes(primaryId) : primaryId !== null)
         throw Error('主担当を1人指定してください。');
+      keepsTermHolders(m.id, ids);
       m.assigneeIds = ids;
       m.primaryId = primaryId;
       if (['OPEN', 'ASSIGNED'].includes(m.status)) m.status = ids.length ? 'ASSIGNED' : 'OPEN';
@@ -529,6 +987,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
           s.wbsItems.forEach((x) => {
             if (x.parentId && removed.has(x.parentId)) removed.add(x.id);
           });
+        if (s.termAnchors.some((a) => removed.has(a.missionId)))
+          throw Error('報酬条件が紐づく工程は削除できません。アーカイブしてください。');
         s.wbsItems = s.wbsItems
           .filter((x) => !removed.has(x.id))
           .map((x) => ({ ...x, dependencyIds: x.dependencyIds.filter((id) => !removed.has(id)) }));
@@ -537,6 +997,19 @@ export function transition(state: State, action: Action, actor: Profile): State 
           (x) => !removed.has(x.missionId) && !removed.has(x.dependsOnId),
         );
         // Keep approved awards, reports, and private payment history intact.
+        break;
+      }
+      if (p.operation === 'archive') {
+        if (!existing) throw Error('工程が見つかりません。');
+        const archived = new Set([existing.id]);
+        for (let depth = 0; depth < 2; depth++)
+          s.wbsItems.forEach((x) => {
+            if (x.parentId && archived.has(x.parentId)) archived.add(x.id);
+          });
+        s.wbsItems.forEach((x) => {
+          if (archived.has(x.id)) x.archived = true;
+        });
+        // 報酬条件・提出・確定済みのポイント・明細は、そのまま残します。
         break;
       }
       if (!['create', 'update'].includes(String(p.operation))) throw Error('操作が不正です。');
@@ -616,6 +1089,15 @@ export function transition(state: State, action: Action, actor: Profile): State 
           !['ASSIGNED', 'IN_PROGRESS', 'REPORT_SUBMITTED', 'REVISION', 'ON_HOLD'].includes(m.status)
         )
           throw Error('ステータスが不正です。');
+        // 着手には、担当者本人の報酬条件の確認が必要です。
+        if (
+          m.status === 'IN_PROGRESS' &&
+          old.status !== 'IN_PROGRESS' &&
+          !startConfirmed(s, old.id, actor.id)
+        )
+          throw Error(
+            '報酬条件を確認してから着手してください。（工程の最初の条件の確認が必要です）',
+          );
 
         // 期限の検証
         if (m.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(m.deadline))
@@ -636,6 +1118,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
             : m.primaryId !== null
         )
           throw Error('主担当を1人指定してください。');
+
+        keepsTermHolders(old.id, m.assigneeIds);
 
         // 前提の検証
         if (
@@ -686,6 +1170,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
           throw Error('大工程・WBS番号・タイトルを確認してください。');
         if (old && (old.wbsCode !== m.wbsCode || old.order !== m.order))
           throw Error('作成済みのWBS番号は変更できません。');
+        if (old) keepsTermHolders(old.id, m.assigneeIds);
         if (s.wbsItems.some((x) => x.id !== m.id && x.wbsCode === m.wbsCode))
           throw Error('WBS番号が重複しています。');
         if (m.deadline && !/^\d{4}-\d{2}-\d{2}$/.test(m.deadline))
@@ -755,6 +1240,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
     case 'start': {
       const m = mission();
       assigned(m);
+      if (!startConfirmed(s, m.id, actor.id))
+        throw Error('報酬条件を確認してから着手してください。（工程の最初の条件の確認が必要です）');
       if (effectiveStatus(m, s.wbsItems) !== 'ASSIGNED')
         throw Error('開始できる状態ではありません。');
       m.status = 'IN_PROGRESS';
@@ -799,17 +1286,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
     case 'review': {
       owner();
       const m = mission(),
-        r = s.completionReports.find((x) => x.missionId === m.id),
-        savedReward = s.rewardPrivate.find((x) => x.id === m.id);
-      const reward = savedReward ?? {
-        id: m.id,
-        missionId: m.id,
-        totalAmount: 0,
-        allocations: {},
-        approvedAt: null,
-        approvedBy: null,
-        paymentStatus: 'DRAFT' as const,
-      };
+        r = s.completionReports.find((x) => x.missionId === m.id);
       if (!['REPORT_SUBMITTED', 'REVIEW'].includes(m.status) || !r || r.status !== 'SUBMITTED')
         throw Error('承認対象の終了報告がありません。');
       if (p.decision === 'begin') {
@@ -827,36 +1304,16 @@ export function transition(state: State, action: Action, actor: Profile): State 
         break;
       }
       if (p.decision !== 'approve') throw Error('承認情報が不正です。');
-      if (!savedReward) s.rewardPrivate.push(reward);
-      const pointValues = p.points as Record<string, number>,
-        amounts = p.amounts as Record<string, number>;
-      validateAllocation(pointValues, m.assigneeIds, m.pointValue, '最終ポイント');
-      validateAllocation(amounts, m.assigneeIds, reward.totalAmount, '内部実報酬');
-      if (s.pointAwards.some((a) => a.missionId === m.id))
-        throw Error('すでにポイントが付与されています。');
+      // 工程の完了確認のみです。ポイントは「報酬条件」の提出・承認で確定します（ここでは付与しません）。
       m.status = 'COMPLETED';
       m.completedAt = now;
       m.approvedBy = actor.id;
-      m.finalPoints = pointValues;
-      m.assigneeIds.forEach((userId) =>
-        s.pointAwards.push({
-          id: `${m.id}_${userId}`,
-          missionId: m.id,
-          userId,
-          points: pointValues[userId],
-          awardedAt: now,
-          approvedBy: actor.id,
-        }),
-      );
+      m.finalPoints = {};
       r.status = 'APPROVED';
       r.version++;
       r.updatedAt = now;
       r.updatedBy = actor.id;
       r.reviewComment = String(p.comment ?? '');
-      reward.allocations = amounts;
-      reward.approvedAt = now;
-      reward.approvedBy = actor.id;
-      reward.paymentStatus = 'APPROVED';
       break;
     }
     case 'report': {
@@ -915,7 +1372,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
       assignment: '担当者を変更',
       mission: '中工程を保存',
       phase: '大工程名を更新',
-      wbsStructure: '工程を作成・編集・削除',
+      wbsStructure: '工程を作成・編集・削除・アーカイブ',
       start: '中工程を開始',
       completion: '終了報告を保存',
       review: '終了報告をレビュー',
@@ -926,6 +1383,13 @@ export function transition(state: State, action: Action, actor: Profile): State 
       aiFeeSetting: '月額AI利用料を設定',
       weeklyAward: '週次の点数を保存',
       extraAward: 'その他加算を保存',
+      termSave: '報酬条件を保存',
+      termAck: '報酬条件を確認',
+      rewardSubmit: '成果を提出',
+      rewardDecide: '成果を承認・差し戻し',
+      rewardComment: '確認コメントを記録',
+      rewardCorrect: '確定済み報酬を訂正',
+      paymentState: '支払い状態を変更',
       userNumber: 'ユーザー番号を設定',
       travelClaim: '交通費申請を保存',
       travelReview: '交通費申請を審査',
