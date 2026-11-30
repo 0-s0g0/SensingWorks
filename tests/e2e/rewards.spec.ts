@@ -145,11 +145,16 @@ test('明細の発行時に、確定ポイントの表示と「その他」（�
     .first()
     .click();
   await expect(page.getByText('このポイント：100 pt')).toBeVisible();
-  await page.getByLabel('その他のポイント（任意）').fill('30');
+  await page.getByLabel('加えるポイント（任意）').fill('30');
   await expect(page.getByRole('button', { name: '明細を発行' })).toBeDisabled();
-  await page.getByLabel(/^その他の内容/).fill('追加の再測定');
-  await expect(page.getByLabel('支払明細プレビュー')).toContainText('ポイント合計：130 pt');
+  await page.getByLabel(/^内容/).fill('追加の再測定');
+  await expect(page.getByLabel('支払明細プレビュー')).toContainText('ポイント：合計 130 pt');
   await page.getByRole('button', { name: '明細を発行' }).click();
   await expect(page.getByRole('region', { name: '発行済みの明細' })).toContainText('130 pt');
   await expect(page.getByRole('region', { name: '発行済みの明細' })).toContainText('追加の再測定');
+  // PDF出力：印刷用の内容を作って印刷画面を開く（PDFとして保存できる）。
+  await page.getByRole('button', { name: 'PDF出力' }).click();
+  const frame = page.frameLocator('iframe[aria-hidden="true"]');
+  await expect(frame.locator('h1')).toContainText('支払明細書');
+  await expect(frame.locator('body')).toContainText('追加の再測定');
 });

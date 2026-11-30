@@ -912,6 +912,65 @@ describe('明細の「その他」（任意）', () => {
   });
 });
 
+describe('明細に「中工程分」のポイントを加える', () => {
+  it('対象の中工程を選ぶと、内訳に工程名・WBS番号で残り、内容は任意。存在しない工程は拒否', () => {
+    const s = confirmed();
+    const st = issue(s, { otherPoints: 300, otherMissionId: 'mission-2-3' }).paymentStatements[0];
+    const mission = s.wbsItems.find((m) => m.id === 'mission-2-3')!;
+    expect(st.calculation).toMatchObject({ points: 420 });
+    expect(st.lines?.find((l) => l.kind === 'other')).toMatchObject({
+      missionId: 'mission-2-3',
+      missionTitle: mission.title,
+      wbsCode: mission.wbsCode,
+      points: 300,
+    });
+    // 発行後に工程名を変えても、明細の内訳は変わらない。
+    const renamed = structuredClone(issue(s, { otherPoints: 300, otherMissionId: 'mission-2-3' }));
+    renamed.wbsItems.find((m) => m.id === 'mission-2-3')!.title = '改名';
+    expect(renamed.paymentStatements[0].lines?.find((l) => l.kind === 'other')?.missionTitle).toBe(
+      mission.title,
+    );
+    expect(() => issue(s, { otherPoints: 300, otherMissionId: 'nope' })).toThrow('中工程');
+    // 中工程を選ばないときは、従来どおり内容が必須。
+    expect(() => issue(s, { otherPoints: 300 })).toThrow('内容');
+  });
+});
+
+describe('LEADERは固定委託料のみ（ポイントは「-」）', () => {
+  it('LEADERの明細はポイントを数えず、「その他」も加えない。月次ではfixedPayになる', () => {
+    let s = base();
+    // LEADER（demo-sato）に確定ポイントがあっても、明細には載せない。
+    s.wbsItems.find((m) => m.id === 'mission-2-3')!.assigneeIds.push('demo-sato');
+    s = create(s, 'demo-owner', { userId: 'demo-sato' });
+    const id = 'mission-2-3_demo-sato_1';
+    s = ack(present(s, id), id, 'demo-sato');
+    s = submit(s, id, 'demo-sato');
+    s = decide(s, `${id}_s1`, 'approve');
+    expect(s.rewardLedger).toHaveLength(1);
+    const issued = issue(s, {
+      id: `demo-sato_${termsStartMonth}-01_${termsStartMonth}-31`,
+      userId: 'demo-sato',
+      otherPoints: 30,
+      otherNote: '無視される',
+      fixedFee: 80000,
+    });
+    const st = issued.paymentStatements[0];
+    expect(st.roleAtSave).toBe('LEADER');
+    expect(st.lines).toEqual([]);
+    expect(st.calculation).toMatchObject({ points: 0, variable: 0, fixedFee: 80000, total: 80000 });
+    const row = monthlySettlement(issued, termsStartMonth).find(
+      (r) => r.person.id === 'demo-sato',
+    )!;
+    expect(row.fixedPay).toBe(true);
+    expect(row.points).toBe(0);
+    expect(row.issues).not.toContain('発行後にポイントの確定・訂正あり');
+    // TEAMは従来どおりポイントを数える。
+    expect(
+      monthlySettlement(issued, termsStartMonth).find((r) => r.person.id === 'demo-aoki')!.fixedPay,
+    ).toBe(false);
+  });
+});
+
 describe('明細の計算', () => {
   it('固定委託料＋確定ポイント×100円＋交通費＋AI利用料。1か月分のみ、範囲外の値は拒否', () => {
     const item: PaymentStatement = {

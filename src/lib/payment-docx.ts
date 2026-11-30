@@ -18,7 +18,7 @@ import {
   validPaymentDate,
 } from './payment';
 import { type PointAward, yen } from './domain';
-import { pointYen } from './rewards';
+import { fixedPayRole, pointYen } from './rewards';
 const border = { style: BorderStyle.SINGLE, size: 4, color: 'D9D9D9' };
 const borders = {
   top: border,
@@ -60,13 +60,17 @@ async function termsDocx(p: PaymentStatement, name: string, outputDate: string) 
   if (!p.calculation || !p.lines || p.fixedFee == null)
     throw Error('発行済みの明細のみWord出力できます。先に明細を保存してください。');
   const c = p.calculation;
+  // LEADERは固定委託料のみ。ポイントは「-」で表示し、変動委託料・内訳は載せません。
+  const fixedPay = fixedPayRole(p.roleAtSave);
   const rows = [
     ['項目', '金額'],
     ['固定委託料', yen(p.fixedFee)],
-    [
-      `変動委託料（確定ポイント ${c.points.toLocaleString('ja-JP')} pt × ${pointYen}円）`,
-      yen(c.variable),
-    ],
+    fixedPay
+      ? ['ポイント', '-']
+      : [
+          `変動委託料（確定ポイント ${c.points.toLocaleString('ja-JP')} pt × ${pointYen}円）`,
+          yen(c.variable),
+        ],
     ['AI利用料（定額）', yen(p.aiFee)],
     ['交通費', yen(p.travelCost)],
     ['支払合計（消費税込）', yen(c.total)],
@@ -75,7 +79,9 @@ async function termsDocx(p: PaymentStatement, name: string, outputDate: string) 
     ['工程・条件', '版', 'ポイント', '計上月'],
     ...p.lines.map((l) => [
       l.kind === 'other'
-        ? `その他：${clip(l.reason ?? '')}`
+        ? l.wbsCode
+          ? `中工程 ${l.wbsCode} ${l.missionTitle}${l.reason ? `（${clip(l.reason)}）` : ''}`
+          : `その他：${clip(l.reason ?? '')}`
         : l.kind === 'correction'
           ? `訂正：${l.wbsCode} ${l.missionTitle}（${clip(l.reason ?? '')}）`
           : `${l.wbsCode} ${l.missionTitle}／達成条件：${clip(l.terms?.criteria ?? '')}／期限 ${l.terms?.deadline ?? ''}`,
@@ -115,13 +121,17 @@ async function termsDocx(p: PaymentStatement, name: string, outputDate: string) 
             '発注者：一般社団法人TSUNAGU',
           ].map((text) => new Paragraph(text)),
           grid(rows, [6000, 3638], [0, 5]),
-          new Paragraph({
-            text: '確定ポイントの内訳（発行時点の記録）',
-            spacing: { before: 320, after: 160 },
-          }),
-          lines.length > 1
-            ? grid(lines, [5000, 700, 1800, 2138], [0], 1)
-            : new Paragraph('この月に確定したポイントはありません。'),
+          ...(fixedPay
+            ? []
+            : [
+                new Paragraph({
+                  text: '確定ポイントの内訳（発行時点の記録）',
+                  spacing: { before: 320, after: 160 },
+                }),
+                lines.length > 1
+                  ? grid(lines, [5000, 700, 1800, 2138], [0], 1)
+                  : new Paragraph('この月に確定したポイントはありません。'),
+              ]),
           new Paragraph({ text: '計算方法・注記', spacing: { before: 320, after: 160 } }),
           new Paragraph(
             `変動委託料＝確定ポイント × ${pointYen}円（1ポイント＝${pointYen}円、消費税込）。固定委託料は、継続参画・役割に応じた基本業務・進捗共有等の対価です。`,

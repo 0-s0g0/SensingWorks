@@ -179,8 +179,9 @@ export function MonthlyManagement() {
                     </td>
                   )}
                   <td>
-                    {r.points} pt
+                    {r.fixedPay ? '-' : `${r.points} pt`}
                     {termsMonth &&
+                      !r.fixedPay &&
                       r.statement &&
                       r.statement.calculation?.points !== r.livePoints && (
                         <small className="cell-note">現在 {r.livePoints} pt</small>
@@ -188,14 +189,19 @@ export function MonthlyManagement() {
                   </td>
                   <td>
                     {termsMonth
-                      ? yen(r.result ? r.result.variable : r.livePoints * pointYen)
+                      ? r.fixedPay
+                        ? '-'
+                        : yen(r.result ? r.result.variable : r.livePoints * pointYen)
                       : r.result
                         ? yen(r.result.workAmount)
                         : '未設定'}
-                    {termsMonth && (
+                    {termsMonth && !r.fixedPay && (
                       <small className="cell-note">
                         {r.points}pt × {pointYen}円
                       </small>
+                    )}
+                    {r.fixedPay && (
+                      <small className="cell-note">固定委託料のみ（ポイント対象外）</small>
                     )}
                     {!termsMonth && r.statement && (
                       <small className="cell-note">

@@ -9,6 +9,7 @@ import { extraAwardId, validMonth, weekMaxPoints, weeklyAwardId } from './points
 import {
   correctionKinds,
   correctionMonthOf,
+  fixedPayRole,
   count,
   countedMonthOf,
   firstTermId,
@@ -529,6 +530,15 @@ export function transition(state: State, action: Action, actor: Profile): State 
       if (!person) throw Error('対象者が見つかりません。');
       const previous = s.paymentStatements.find((x) => x.id === item.id);
       const month = String(item.periodStart ?? '').slice(0, 7);
+      // 「中工程分」として加える場合は、対象の中工程（発行時点の工程名・WBS番号を写す）。
+      const otherMissionId = String((item as Record<string, unknown>).otherMissionId ?? '');
+      const found = otherMissionId
+        ? s.wbsItems.find((x) => x.id === otherMissionId && x.level === 2)
+        : undefined;
+      if (otherMissionId && !found) throw Error('対象の中工程が見つかりません。');
+      const otherMission = found
+        ? { id: found.id, title: found.title, wbsCode: found.wbsCode }
+        : null;
       // 旧方式で発行済みの明細は、新方式の開始月以降でも理由付きで再発行（訂正）できます。
       const legacyReissue = !!previous && previous.method !== 'terms';
       const termsMonth = usesTerms(month) && !legacyReissue;
@@ -545,7 +555,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
         actor.id,
         now,
         (previous?.revision ?? 0) + 1,
-        termsMonth
+        termsMonth && !fixedPayRole(person.role)
           ? [
               ...statementLines(s, item.userId, month),
               ...((o) => (o ? [o] : []))(
@@ -554,6 +564,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
                   month,
                   (item as Record<string, unknown>).otherPoints,
                   (item as Record<string, unknown>).otherNote,
+                  otherMission,
                 ),
               ),
             ]

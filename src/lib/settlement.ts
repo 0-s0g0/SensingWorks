@@ -3,6 +3,7 @@ import { compareUsers, isParticipant, type State } from './domain';
 import { savedPaymentResult, validPaymentDate } from './payment';
 import { awardDate } from './points';
 import {
+  fixedPayRole,
   linePoints,
   openRewards,
   statementLines,
@@ -46,7 +47,10 @@ export function monthlySettlement(state: State, month: string) {
         : state.pointAwards.filter(
             (a) => a.userId === person.id && awardDate(a) >= start && awardDate(a) <= end,
           );
-      const lines: StatementLine[] = termsMonth ? statementLines(state, person.id, month) : [];
+      // LEADERは固定委託料のみ。ポイントは数えず、明細では「-」で表示します。
+      const fixedPay = termsMonth && fixedPayRole(person.role);
+      const lines: StatementLine[] =
+        termsMonth && !fixedPay ? statementLines(state, person.id, month) : [];
       const declaration = state.travelDeclarations.find(
         (d) => d.userId === person.id && d.month === month,
       );
@@ -111,6 +115,7 @@ export function monthlySettlement(state: State, month: string) {
         result,
         issues,
         termsMonth,
+        fixedPay,
         rewardCounts: counts,
         openRewards: open,
         points: result?.points ?? livePoints,

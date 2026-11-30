@@ -4,7 +4,7 @@ import { approvedTravelTotal } from '@/lib/travel';
 import { useState } from 'react';
 import { addDays, endOfMonth, startOfMonth } from 'date-fns';
 import { useStore } from '@/lib/store';
-import { isParticipant, yen, type PointAward } from '@/lib/domain';
+import { isParticipant, missionsOf, yen, type PointAward } from '@/lib/domain';
 import {
   awardDate,
   defaultPointRate,
@@ -24,6 +24,7 @@ import {
   type PaymentStatement,
 } from '@/lib/payment';
 import {
+  fixedPayRole,
   linePoints,
   otherLine,
   pointYen,
@@ -181,7 +182,7 @@ function PaymentForm({
   } catch (e) {
     error = (e as Error).message;
   }
-  async function submit(download: boolean) {
+  async function submit(download: boolean, asPdf = false) {
     setWorking(true);
     setMessage('');
     try {
@@ -197,7 +198,17 @@ function PaymentForm({
             state.pointAwards,
           )
         : null;
+      // PDFは、保存前に内容を生成して検証し、保存後に印刷ダイアログを開きます。
+      const printHtml = asPdf
+        ? (await import('@/lib/payment-print')).paymentPrintHtml(
+            { ...item, calculation: calculatePayment(item, state.pointAwards) },
+            name,
+            outputDate,
+            state.pointAwards,
+          )
+        : null;
       await save(item);
+      if (printHtml) (await import('@/lib/payment-print')).printStatement(printHtml);
       if (blob) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -206,7 +217,13 @@ function PaymentForm({
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-      setMessage(download ? '保存してWordを出力しました。' : '明細を保存しました。');
+      setMessage(
+        asPdf
+          ? '保存しました。印刷画面で「PDFとして保存」を選んでください。'
+          : download
+            ? '保存してWordを出力しました。'
+            : '明細を保存しました。',
+      );
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -221,7 +238,8 @@ function PaymentForm({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void submit((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'word');
+          const kind = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
+          void submit(kind === 'word', kind === 'pdf');
         }}
       >
         <fieldset className="payment-mode">
@@ -405,6 +423,9 @@ function PaymentForm({
             disabled={busy || working || !!error}
           >
             保存してWord出力
+          </Button>
+          <Button type="submit" value="pdf" variant="outline" disabled={busy || working || !!error}>
+            保存してPDF出力
           </Button>
         </div>
       </form>
@@ -718,6 +739,7 @@ function LinesTable({ lines }: { lines: StatementLine[] }) {
             <tr key={l.refId}>
               <td>
                 {l.kind === 'correction' ? '訂正：' : ''}
+                {l.kind === 'other' && l.wbsCode ? '中工程 ' : ''}
                 {l.wbsCode} {l.missionTitle}
               </td>
               <td>{l.termVersion || '—'}</td>
@@ -743,7 +765,10 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
   const id = `${userId}_${start}_${end}`;
   const saved = state.paymentStatements.find((p) => p.id === id);
   const person = state.users.find((u) => u.id === userId)!;
-  const live = statementLines(state, userId, month);
+  const approvedTravel = approvedTravelTotal(state.travelClaims, userId, start, end);
+  // LEADERは固定委託料のみ。ポイントは数えず、「-」で表示します。
+  const fixedPay = fixedPayRole(person.role);
+  const live = fixedPay ? [] : statementLines(state, userId, month);
   const [reissue, setReissue] = useState(!saved);
   const [item, setItem] = useState<PaymentStatement>(
     () =>
@@ -753,7 +778,7 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
         periodStart: start,
         periodEnd: end,
         aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
-        travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
+        travelCost: approvedTravel,
         pointRate: pointYen,
         variableCap: noCap,
         amountMode: 'points',
@@ -767,13 +792,24 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
   const savedOther = saved?.lines?.find((l) => l.kind === 'other');
   const [otherPoints, setOtherPoints] = useState(savedOther ? String(savedOther.points) : '');
   const [otherNote, setOtherNote] = useState(savedOther?.reason ?? '');
+  const [otherMissionId, setOtherMissionId] = useState(savedOther?.missionId ?? '');
+  const otherMission = (() => {
+    const m = state.wbsItems.find((x) => x.id === otherMissionId && x.level === 2);
+    return m ? { id: m.id, title: m.title, wbsCode: m.wbsCode } : null;
+  })();
   const [outputDate, setOutputDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [message, setMessage] = useState('');
   const [working, setWorking] = useState(false);
   let other: StatementLine | null = null;
   let otherError = '';
   try {
-    other = otherLine(id, month, otherPoints === '' ? 0 : Number(otherPoints), otherNote);
+    other = otherLine(
+      id,
+      month,
+      otherPoints === '' ? 0 : Number(otherPoints),
+      otherNote,
+      otherMission,
+    );
   } catch (e) {
     otherError = (e as Error).message;
   }
@@ -803,6 +839,10 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  const pdf = async (statement: PaymentStatement) => {
+    const { paymentPrintHtml, printStatement } = await import('@/lib/payment-print');
+    printStatement(paymentPrintHtml(statement, person.name, outputDate, state.pointAwards));
+  };
   const submit = async (download: boolean) => {
     setWorking(true);
     setMessage('');
@@ -823,6 +863,7 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
             fixedFee: item.fixedFee,
             otherPoints: otherPoints === '' ? 0 : Number(otherPoints),
             otherNote,
+            otherMissionId,
             changeReason: reason,
           },
         },
@@ -842,19 +883,24 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
         <section className="detail-section" aria-label="発行済みの明細">
           <h3>発行済みの明細（第{saved.revision ?? 1}版・発行時点の記録）</h3>
           <p>
-            固定委託料 {yen(saved.fixedFee ?? 0)} ＋ 変動委託料 {yen(saved.calculation.variable)}（
-            {saved.calculation.points} pt × {yen(pointYen)}）＋ AI利用料 {yen(saved.aiFee)} ＋
-            交通費 {yen(saved.travelCost)}
+            固定委託料 {yen(saved.fixedFee ?? 0)}
+            {fixedPay
+              ? '（ポイント：-）'
+              : ` ＋ 変動委託料 ${yen(saved.calculation.variable)}（${saved.calculation.points} pt × ${yen(pointYen)}）`}{' '}
+            ＋ AI利用料 {yen(saved.aiFee)} ＋ 交通費 {yen(saved.travelCost)}
           </p>
           <p>
             <strong>支払合計：{yen(saved.calculation.total)}</strong>
           </p>
-          <LinesTable lines={saved.lines ?? []} />
+          {!fixedPay && <LinesTable lines={saved.lines ?? []} />}
           <p className="help-text">
             金額・内訳・対象条件は発行時点の記録です。元の週報や工程を編集しても変わりません。変更が必要なときは、理由を記録して訂正（再発行）します。
           </p>
           {stale && (
             <Notice text="発行後にポイントの確定・訂正がありました。訂正して再発行すると反映されます。" />
+          )}
+          {saved.travelCost !== approvedTravel && (
+            <Notice text={`承認済み交通費は現在${yen(approvedTravel)}です。発行済み明細の${yen(saved.travelCost)}との差額を反映するには、訂正して再発行してください。`} />
           )}
           <div className="form-grid">
             <Field label="出力日">
@@ -873,7 +919,17 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
           >
             Word出力
           </Button>
-          <Button variant="outline" disabled={busy || working} onClick={() => setReissue(!reissue)}>
+          <Button
+            variant="outline"
+            disabled={busy || working}
+            onClick={() => pdf(saved).catch((e) => setMessage(e.message))}
+          >
+            PDF出力
+          </Button>
+          <Button variant="outline" disabled={busy || working} onClick={() => {
+            if (!reissue) setItem((current) => ({ ...current, travelCost: approvedTravel }));
+            setReissue(!reissue);
+          }}>
             {reissue ? '訂正をやめる' : '訂正して再発行'}
           </Button>
           <PaymentStateControl statement={saved} />
@@ -920,46 +976,77 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
               setItem({
                 ...item,
                 aiFee: state.aiFeeSettings.find((s) => s.id === userId)?.monthlyFee ?? 0,
-                travelCost: approvedTravelTotal(state.travelClaims, userId, start, end),
+                travelCost: approvedTravel,
               })
             }
           >
             月額AI利用料・承認済み交通費を反映
           </Button>
-          <h4>このポイント：{linePoints(live)} pt（確定した報酬・訂正の合計）</h4>
-          <LinesTable lines={live} />
-          <div className="form-grid">
-            <Field label="その他のポイント（任意）">
-              <input
-                type="number"
-                min={0}
-                max={1000000}
-                step={1}
-                value={otherPoints}
-                onChange={(e) => setOtherPoints(e.target.value)}
-              />
-            </Field>
-            <Field label="その他の内容（ポイントを入れたときは必須）">
-              <input
-                value={otherNote}
-                maxLength={2000}
-                onChange={(e) => setOtherNote(e.target.value)}
-              />
-            </Field>
-          </div>
-          <p className="help-text">
-            その他は、確定した報酬とは別に、この明細に加える任意のポイントです。発行後は内訳に「その他」として残り、変更するときは訂正（再発行）になります。
-          </p>
+          {fixedPay && (
+            <p className="help-text">
+              {person.name}
+              はLEADERのため、固定委託料のみの支払いです。明細のポイントは「-」で表示します。
+            </p>
+          )}
+          {!fixedPay && <h4>このポイント：{linePoints(live)} pt（確定した報酬・訂正の合計）</h4>}
+          {!fixedPay && <LinesTable lines={live} />}
+          {!fixedPay && (
+            <>
+              <div className="form-grid">
+                <Field label="対象の中工程（任意）">
+                  <select
+                    value={otherMissionId}
+                    onChange={(e) => setOtherMissionId(e.target.value)}
+                  >
+                    <option value="">指定しない（その他）</option>
+                    {missionsOf(state)
+                      .sort((a, b) => a.order - b.order)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.wbsCode} {m.title}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
+                <Field label="加えるポイント（任意）">
+                  <input
+                    type="number"
+                    min={0}
+                    max={1000000}
+                    step={1}
+                    value={otherPoints}
+                    onChange={(e) => setOtherPoints(e.target.value)}
+                  />
+                </Field>
+                <Field label="内容（中工程を選ばないときは必須）">
+                  <input
+                    value={otherNote}
+                    maxLength={2000}
+                    onChange={(e) => setOtherNote(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <p className="help-text">
+                確定した報酬とは別に、この明細に加える任意のポイントです。中工程を選ぶと、内訳に「中工程
+                02.2
+                …」として残ります（選ばないときは「その他」）。変更するときは訂正（再発行）になります。
+              </p>
+            </>
+          )}
           {result && (
             <div aria-label="支払明細プレビュー">
               <p>
-                ポイント合計：{result.points} pt（確定 {linePoints(live)} pt
-                {other ? ` ＋ その他 ${other.points} pt` : ''}）
+                ポイント：
+                {fixedPay
+                  ? '-'
+                  : `合計 ${result.points} pt（確定 ${linePoints(live)} pt${other ? ` ＋ ${other.wbsCode ? `中工程 ${other.wbsCode}` : 'その他'} ${other.points} pt` : ''}）`}
               </p>
               <p>
-                固定委託料 {yen(item.fixedFee ?? 0)} ＋ 変動委託料 {yen(result.variable)}（
-                {result.points} pt × {yen(pointYen)}）＋ AI利用料 {yen(item.aiFee)} ＋ 交通費{' '}
-                {yen(item.travelCost)}
+                固定委託料 {yen(item.fixedFee ?? 0)}
+                {fixedPay
+                  ? ''
+                  : ` ＋ 変動委託料 ${yen(result.variable)}（${result.points} pt × ${yen(pointYen)}）`}{' '}
+                ＋ AI利用料 {yen(item.aiFee)} ＋ 交通費 {yen(item.travelCost)}
               </p>
               <p>
                 <strong>支払合計：{yen(result.total)}</strong>

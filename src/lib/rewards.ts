@@ -189,6 +189,8 @@ export type StatementLine = {
   countedMonth: string;
   /** 対象となった条件の写し（報酬の行のみ）。 */
   terms?: TermTerms;
+  /** 「中工程分」として加えた行の対象工程（'other' の行のみ）。 */
+  missionId?: string;
   /** 訂正の理由と、訂正した元の記録（訂正の行のみ）。 */
   reason?: string;
   ledgerId?: string;
@@ -348,6 +350,8 @@ export function statementLines(state: State, userId: string, month: string): Sta
     });
   return [...rewards, ...corrections].sort((a, b) => a.refId.localeCompare(b.refId));
 }
+/** LEADERは固定委託料のみの支払いです。明細ではポイントを数えず、「-」で表示します。 */
+export const fixedPayRole = (role?: string) => role === 'LEADER';
 export const maxOtherPoints = 1000000;
 /** 明細に加える「その他」の行。ポイントが0なら加えません。理由（内容）が必須です。 */
 export function otherLine(
@@ -355,6 +359,8 @@ export function otherLine(
   month: string,
   points: unknown,
   note: unknown,
+  /** 中工程の分として加える場合の対象工程（工程名・WBS番号は発行時点の写し）。 */
+  mission?: { id: string; title: string; wbsCode: string } | null,
 ): StatementLine | null {
   const p = points === undefined || points === null || points === '' ? 0 : points;
   if (typeof p !== 'number' || !Number.isSafeInteger(p) || p < 0 || p > maxOtherPoints)
@@ -364,16 +370,17 @@ export function otherLine(
   const text = String(note ?? '').trim();
   if (text.length > 2000) throw Error('その他の内容は2,000文字以内で入力してください。');
   if (!p) return null;
-  if (!text) throw Error('その他のポイントには、内容（理由）を入力してください。');
+  if (!mission && !text) throw Error('その他のポイントには、内容（理由）を入力してください。');
   return {
     kind: 'other',
     refId: `other_${statementId}`,
     termId: '',
-    missionTitle: 'その他',
-    wbsCode: '',
+    missionTitle: mission ? mission.title : 'その他',
+    wbsCode: mission ? mission.wbsCode : '',
     termVersion: 0,
     points: p,
     countedMonth: month,
+    ...(mission ? { missionId: mission.id } : {}),
     reason: text,
   };
 }

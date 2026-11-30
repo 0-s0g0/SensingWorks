@@ -60,6 +60,30 @@ it('orders by user number and separates saved costs from live claims', () => {
   expect(monthlySettlement(state, '2026-09')[0].noTravel).toBe(false);
 });
 
+it('keeps a late-approved November claim in November without changing the issued statement', () => {
+  const state = createSeed();
+  const person = state.users.find((u) => u.role === 'TEAM')!;
+  const claim = {
+    id: `${person.id}_2026-11-20`, userId: person.id, date: '2026-11-20',
+    status: 'SUBMITTED' as const, departure: 'A', arrival: 'B', trip: 'ONE_WAY' as const,
+    busFare: 500, trainFare: 0, parkingFee: 0,
+  };
+  state.travelClaims = [claim];
+  const statement = {
+    id: `${person.id}_2026-11-01_2026-11-30`, userId: person.id,
+    periodStart: '2026-11-01', periodEnd: '2026-11-30', aiFee: 0,
+    travelCost: 0, pointRate: 100, variableCap: 100000000,
+  };
+  state.paymentStatements = [statement];
+  expect(monthlySettlement(state, '2026-11').find((r) => r.person.id === person.id)?.travel).toBe(0);
+  state.travelClaims = [{ ...claim, status: 'APPROVED' }];
+  const november = monthlySettlement(state, '2026-11').find((r) => r.person.id === person.id)!;
+  expect(november.travel).toBe(500);
+  expect(november.issues).toContain('交通費に差額あり');
+  expect(monthlySettlement(state, '2026-12').find((r) => r.person.id === person.id)?.travel).toBe(0);
+  expect(state.paymentStatements[0]).toEqual(statement);
+});
+
 it('compares only current TEAM live monthly awards with 7500 points', async () => {
   const { teamPointProgress } = await import('../src/lib/settlement');
   const state = createSeed();
