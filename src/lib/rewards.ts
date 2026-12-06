@@ -1,5 +1,6 @@
 import type { State } from './domain';
 import { format } from './time';
+import { trialDescription, trialPointCents } from './trials';
 
 /**
  * 報酬の決め方（新方式＝「報酬条件」方式）の共通定義です。
@@ -179,7 +180,7 @@ export type PaymentState = {
 /** 発行する明細に写す1行（確定した報酬、または訂正）。 */
 export type StatementLine = {
   /** 'other' は、明細を発行するときに管理者が加える「その他」のポイント（任意）です。 */
-  kind: 'reward' | 'correction' | 'other';
+  kind: 'reward' | 'correction' | 'other' | 'trial';
   refId: string;
   termId: string;
   missionTitle: string;
@@ -348,7 +349,24 @@ export function statementLines(state: State, userId: string, month: string): Sta
         ledgerId: c.ledgerId,
       };
     });
-  return [...rewards, ...corrections].sort((a, b) => a.refId.localeCompare(b.refId));
+  return [...rewards, ...corrections, ...trialLines(state, userId, month)].sort((a, b) =>
+    a.refId.localeCompare(b.refId),
+  );
+}
+export function trialLines(state: State, userId: string, month: string): StatementLine[] {
+  return (state.trialRecords ?? [])
+    .filter((t) => t.userId === userId && t.date.startsWith(`${month}-`))
+    .map((t) => ({
+      kind: 'trial',
+      refId: `trial_${t.id}`,
+      termId: '',
+      missionTitle: `実証 ${t.date}`,
+      wbsCode: '',
+      termVersion: 0,
+      points: trialPointCents(t) / 100,
+      countedMonth: month,
+      reason: trialDescription(t),
+    }));
 }
 /** LEADERは固定委託料のみの支払いです。明細ではポイントを数えず、「-」で表示します。 */
 export const fixedPayRole = (role?: string) => role === 'LEADER';
@@ -384,7 +402,8 @@ export function otherLine(
     reason: text,
   };
 }
-export const linePoints = (lines: StatementLine[]) => lines.reduce((n, l) => n + l.points, 0);
+export const linePoints = (lines: StatementLine[]) =>
+  lines.reduce((n, l) => n + Math.round(l.points * 100), 0) / 100;
 
 /** 確定済みの累計ポイント（確定した報酬＋訂正）。 */
 export const confirmedPoints = (state: State, userId: string) =>

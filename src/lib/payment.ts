@@ -120,8 +120,8 @@ export function calculatePayment(p: PaymentStatement, awards: PointAward[]): Pay
 export function calculateTermsPayment(p: PaymentStatement): PaymentCalculation {
   validatePayment(p);
   const points = linePoints(p.lines ?? []);
-  const rawVariable = points * pointYen;
-  if (!Number.isSafeInteger(points) || !Number.isSafeInteger(rawVariable))
+  const rawVariable = Math.round(points * pointYen);
+  if (!Number.isFinite(points) || !Number.isSafeInteger(rawVariable))
     throw Error('計算可能な金額の範囲を超えています。');
   const workAmount = p.fixedFee! + rawVariable;
   const total = p.aiFee + p.travelCost + workAmount;

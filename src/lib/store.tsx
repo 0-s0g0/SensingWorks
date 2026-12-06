@@ -173,6 +173,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     travelTemplates: state.travelTemplates.filter((t) => t.userId === user.id),
     ...(!canManage(user)
       ? {
+          trialRecords: [],
           rewardPrivate: [],
           paymentStatements: [],
           paymentRevisions: [],

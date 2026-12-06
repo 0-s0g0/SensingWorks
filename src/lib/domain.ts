@@ -1,4 +1,5 @@
 import { validateClaim, validateRoute, type TravelClaim, type TravelTemplate } from './travel';
+import { validateTrial, type TrialRecord } from './trials';
 import {
   validPaymentDate,
   preparePayment,
@@ -18,6 +19,7 @@ import {
   sameTerms,
   startConfirmed,
   statementLines,
+  trialLines,
   termsOf,
   termsStartDate,
   termsStartMonth,
@@ -167,6 +169,7 @@ export type Availability = {
 };
 export type ActivityLog = { id: string; userId: string; action: string; createdAt: string };
 export type State = {
+  trialRecords: TrialRecord[];
   users: Profile[];
   projects: Project[];
   wbsItems: WbsItem[];
@@ -194,6 +197,7 @@ export type State = {
 };
 export type Action = {
   type:
+    | 'trialSave'
     | 'schedule'
     | 'assignment'
     | 'mission'
@@ -253,6 +257,7 @@ export const inWeek = (date: string | null, week = weekOf()) =>
   format(date, 'yyyy-MM-dd') >= week &&
   format(date, 'yyyy-MM-dd') < format(addDays(jstDate(week), 7), 'yyyy-MM-dd');
 export const emptyState = (): State => ({
+  trialRecords: [],
   users: [],
   projects: [],
   wbsItems: [],
@@ -367,6 +372,19 @@ export function transition(state: State, action: Action, actor: Profile): State 
       throw Error('報酬条件を作成済みの担当者は外せません。');
   };
   switch (action.type) {
+    case 'trialSave': {
+      if (actor.role !== 'ADMIN') throw Error('実証記録はADMINが入力します。');
+      const raw = p.item as TrialRecord;
+      const existing = s.trialRecords.find((x) => x.id === raw.id);
+      if (existing && existing.createdBy !== actor.id)
+        throw Error('他の人が入力した実証記録は変更できません。');
+      const item = { ...raw, createdBy: actor.id, createdAt: existing?.createdAt ?? now };
+      if (!s.users.some((u) => u.id === item.userId && isParticipant(u)))
+        throw Error('参加者を選択してください。');
+      validateTrial(item);
+      s.trialRecords = [...s.trialRecords.filter((x) => x.id !== item.id), item];
+      break;
+    }
     case 'travelDeclaration': {
       const month = String(p.month ?? '');
       if (!isParticipant(actor) || !validPaymentDate(`${month}-01`))
@@ -555,20 +573,22 @@ export function transition(state: State, action: Action, actor: Profile): State 
         actor.id,
         now,
         (previous?.revision ?? 0) + 1,
-        termsMonth && !fixedPayRole(person.role)
-          ? [
-              ...statementLines(s, item.userId, month),
-              ...((o) => (o ? [o] : []))(
-                otherLine(
-                  item.id,
-                  month,
-                  (item as Record<string, unknown>).otherPoints,
-                  (item as Record<string, unknown>).otherNote,
-                  otherMission,
+        termsMonth && fixedPayRole(person.role)
+          ? trialLines(s, item.userId, month)
+          : termsMonth
+            ? [
+                ...statementLines(s, item.userId, month),
+                ...((o) => (o ? [o] : []))(
+                  otherLine(
+                    item.id,
+                    month,
+                    (item as Record<string, unknown>).otherPoints,
+                    (item as Record<string, unknown>).otherNote,
+                    otherMission,
+                  ),
                 ),
-              ),
-            ]
-          : undefined,
+              ]
+            : undefined,
         legacyReissue,
       );
       const withoutId = ({ id: _id, ...data }: PaymentStatement) => data;
@@ -1394,6 +1414,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
     id: uid(),
     userId: actor.id,
     action: {
+      trialSave: '実証記録を保存',
       schedule: '開始日を更新',
       assignment: '担当者を変更',
       mission: '中工程を保存',

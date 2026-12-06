@@ -32,7 +32,7 @@ function termsBody(p: PaymentStatement, name: string, outputDate: string) {
   if (!p.calculation || !p.lines || p.fixedFee == null)
     throw Error('発行済みの明細のみ出力できます。先に明細を保存してください。');
   const c = p.calculation;
-  const fixedPay = fixedPayRole(p.roleAtSave);
+  const fixedPay = fixedPayRole(p.roleAtSave) && !p.lines?.some((l) => l.kind === 'trial');
   const rows = [
     ['項目', '金額'],
     ['固定委託料', yen(p.fixedFee)],
@@ -53,9 +53,11 @@ function termsBody(p: PaymentStatement, name: string, outputDate: string) {
         ? l.wbsCode
           ? `中工程 ${l.wbsCode} ${l.missionTitle}${l.reason ? `（${clip(l.reason)}）` : ''}`
           : `その他：${clip(l.reason ?? '')}`
-        : l.kind === 'correction'
-          ? `訂正：${l.wbsCode} ${l.missionTitle}（${clip(l.reason ?? '')}）`
-          : `${l.wbsCode} ${l.missionTitle}／達成条件：${clip(l.terms?.criteria ?? '')}／期限 ${l.terms?.deadline ?? ''}`,
+        : l.kind === 'trial'
+          ? `${l.missionTitle}（${clip(l.reason ?? '')}）`
+          : l.kind === 'correction'
+            ? `訂正：${l.wbsCode} ${l.missionTitle}（${clip(l.reason ?? '')}）`
+            : `${l.wbsCode} ${l.missionTitle}／達成条件：${clip(l.terms?.criteria ?? '')}／期限 ${l.terms?.deadline ?? ''}`,
       l.termVersion ? String(l.termVersion) : '—',
       `${l.points.toLocaleString('ja-JP')} pt`,
       l.countedMonth,

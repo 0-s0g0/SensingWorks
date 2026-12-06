@@ -29,6 +29,7 @@ import {
   otherLine,
   pointYen,
   statementLines,
+  trialLines,
   termsStartDate,
   type StatementLine,
 } from '@/lib/rewards';
@@ -718,7 +719,8 @@ function PaymentHistory({ statementId }: { statementId: string }) {
 }
 
 const sameLines = (a: StatementLine[], b: StatementLine[]) =>
-  a.length === b.length && a.every((l, i) => l.refId === b[i].refId && l.points === b[i].points);
+  a.length === b.length &&
+  a.every((l, i) => l.refId === b[i].refId && l.points === b[i].points && l.reason === b[i].reason);
 
 function LinesTable({ lines }: { lines: StatementLine[] }) {
   if (!lines.length) return <p>この月に確定したポイントはありません。</p>;
@@ -746,7 +748,7 @@ function LinesTable({ lines }: { lines: StatementLine[] }) {
               <td>{l.points} pt</td>
               <td>{l.countedMonth}</td>
               <td className="prewrap">
-                {l.kind === 'correction' || l.kind === 'other'
+                {l.kind === 'correction' || l.kind === 'other' || l.kind === 'trial'
                   ? l.reason
                   : `${l.terms?.criteria ?? ''}（期限 ${l.terms?.deadline ?? ''}）`}
               </td>
@@ -767,8 +769,9 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
   const person = state.users.find((u) => u.id === userId)!;
   const approvedTravel = approvedTravelTotal(state.travelClaims, userId, start, end);
   // LEADERは固定委託料のみ。ポイントは数えず、「-」で表示します。
-  const fixedPay = fixedPayRole(person.role);
-  const live = fixedPay ? [] : statementLines(state, userId, month);
+  const fixedRole = fixedPayRole(person.role);
+  const live = fixedRole ? trialLines(state, userId, month) : statementLines(state, userId, month);
+  const fixedPay = fixedRole && live.length === 0 && !saved?.lines?.some((l) => l.kind === 'trial');
   const [reissue, setReissue] = useState(!saved);
   const [item, setItem] = useState<PaymentStatement>(
     () =>
@@ -900,7 +903,9 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
             <Notice text="発行後にポイントの確定・訂正がありました。訂正して再発行すると反映されます。" />
           )}
           {saved.travelCost !== approvedTravel && (
-            <Notice text={`承認済み交通費は現在${yen(approvedTravel)}です。発行済み明細の${yen(saved.travelCost)}との差額を反映するには、訂正して再発行してください。`} />
+            <Notice
+              text={`承認済み交通費は現在${yen(approvedTravel)}です。発行済み明細の${yen(saved.travelCost)}との差額を反映するには、訂正して再発行してください。`}
+            />
           )}
           <div className="form-grid">
             <Field label="出力日">
@@ -926,10 +931,14 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
           >
             PDF出力
           </Button>
-          <Button variant="outline" disabled={busy || working} onClick={() => {
-            if (!reissue) setItem((current) => ({ ...current, travelCost: approvedTravel }));
-            setReissue(!reissue);
-          }}>
+          <Button
+            variant="outline"
+            disabled={busy || working}
+            onClick={() => {
+              if (!reissue) setItem((current) => ({ ...current, travelCost: approvedTravel }));
+              setReissue(!reissue);
+            }}
+          >
             {reissue ? '訂正をやめる' : '訂正して再発行'}
           </Button>
           <PaymentStateControl statement={saved} />
@@ -990,7 +999,7 @@ function TermsPaymentForm({ userId, start, end }: { userId: string; start: strin
           )}
           {!fixedPay && <h4>このポイント：{linePoints(live)} pt（確定した報酬・訂正の合計）</h4>}
           {!fixedPay && <LinesTable lines={live} />}
-          {!fixedPay && (
+          {!fixedRole && (
             <>
               <div className="form-grid">
                 <Field label="対象の中工程（任意）">

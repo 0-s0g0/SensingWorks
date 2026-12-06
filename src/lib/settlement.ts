@@ -7,6 +7,7 @@ import {
   linePoints,
   openRewards,
   statementLines,
+  trialLines,
   usesTerms,
   type RewardStatus,
   type StatementLine,
@@ -48,9 +49,14 @@ export function monthlySettlement(state: State, month: string) {
             (a) => a.userId === person.id && awardDate(a) >= start && awardDate(a) <= end,
           );
       // LEADERは固定委託料のみ。ポイントは数えず、明細では「-」で表示します。
-      const fixedPay = termsMonth && fixedPayRole(person.role);
-      const lines: StatementLine[] =
-        termsMonth && !fixedPay ? statementLines(state, person.id, month) : [];
+      const fixedRole = termsMonth && fixedPayRole(person.role);
+      const lines: StatementLine[] = termsMonth
+        ? fixedRole
+          ? trialLines(state, person.id, month)
+          : statementLines(state, person.id, month)
+        : [];
+      const fixedPay =
+        fixedRole && lines.length === 0 && !statement?.lines?.some((l) => l.kind === 'trial');
       const declaration = state.travelDeclarations.find(
         (d) => d.userId === person.id && d.month === month,
       );

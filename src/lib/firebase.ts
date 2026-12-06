@@ -100,6 +100,7 @@ export function subscribeWorkspace(
     ? [
         ...collections,
         'rewardPrivate' as const,
+        'trialRecords' as const,
         'paymentStatements' as const,
         'paymentRevisions' as const,
         'aiFeeSettings' as const,

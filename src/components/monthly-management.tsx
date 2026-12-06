@@ -14,6 +14,7 @@ import { Field, Modal, Notice } from './ui/primitives';
 import { Button } from './ui/button';
 import { TravelReview } from './travel-review';
 import { PaymentStatements } from './payment-statements';
+import { TrialRecords } from './trial-records';
 
 export function MonthlyManagement() {
   const { state } = useStore();
@@ -41,6 +42,7 @@ export function MonthlyManagement() {
 
   return (
     <>
+      <TrialRecords />
       <AccordionCard title="今月の精算" className="settlement-panel">
         <div className="section-title">
           <div>

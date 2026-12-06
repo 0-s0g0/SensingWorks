@@ -64,6 +64,66 @@ beforeEach(async () => {
 afterAll(async () => {
   await env.cleanup();
 });
+it('stores trial hours and fractional points without allowing other users to alter records', async () => {
+  const actor = { id: 'admin', name: '管理', role: 'ADMIN' as const, active: true };
+  await env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), 'users', actor.id), {
+      name: actor.name,
+      role: actor.role,
+      active: true,
+    });
+  });
+  const state = createSeed();
+  state.users.push(actor);
+  const item = {
+    id: 'trial-1',
+    userId: 'demo-aoki',
+    date: '2026-11-15',
+    drivingHours: 0.5,
+    passengerHours: 1,
+    otherHours: 0,
+    otherRate: 0,
+    otherDescription: '',
+    createdBy: '',
+    createdAt: '',
+  };
+  await assertSucceeds(
+    saveAction(state, { type: 'trialSave', payload: { item } }, actor, as(actor.id) as unknown as Firestore),
+  );
+  const saved = transition(state, { type: 'trialSave', payload: { item } }, actor);
+  await assertFails(updateDoc(doc(as('demo-aoki'), 'trialRecords', item.id), { drivingHours: 5 }));
+  await assertFails(getDoc(doc(as('demo-aoki'), 'trialRecords', item.id)));
+  await assertSucceeds(
+    saveAction(
+      saved,
+      {
+        type: 'payment',
+        payload: {
+          item: {
+            id: 'demo-aoki_2026-11-01_2026-11-30',
+            userId: 'demo-aoki',
+            periodStart: '2026-11-01',
+            periodEnd: '2026-11-30',
+            aiFee: 0,
+            travelCost: 0,
+            fixedFee: 0,
+            otherPoints: 0,
+            otherNote: '',
+            otherMissionId: '',
+            changeReason: '',
+          },
+        },
+      },
+      actor,
+      as(actor.id) as unknown as Firestore,
+    ),
+  );
+  const statement = await getDoc(
+    doc(as(actor.id), 'paymentStatements', 'demo-aoki_2026-11-01_2026-11-30'),
+  );
+  expect(statement.data()?.calculation.points).toBe(22.5);
+  expect(statement.data()?.calculation.total).toBe(2250);
+});
 it('blocks unauthenticated access, reward reads, embedded money and privilege escalation', async () => {
   const a = as('demo-aoki');
   await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(), 'wbsItems')));
