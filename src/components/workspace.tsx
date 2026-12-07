@@ -60,6 +60,7 @@ import { WbsPage } from './wbs';
 import { defaultAccess } from '@/lib/access-config';
 import { People, MissionPanel } from './mission-panel';
 import { AvailabilityPage } from './availability';
+import { TrialRecords } from './trial-records';
 const nav = [
   { href: '/', name: 'ホーム', icon: LayoutDashboard },
   { href: '/wbs', name: 'WBS', icon: FolderTree },
@@ -88,7 +89,7 @@ function Shell() {
       ready &&
       authenticated &&
       user.role === 'ADMIN' &&
-      !['/admin', '/availability'].includes(path)
+      !['/admin', '/availability', '/trials'].includes(path)
     )
       router.replace('/admin');
   }, [ready, authenticated, user.role, path, router]);
@@ -103,9 +104,17 @@ function Shell() {
   const managementNav = { href: '/admin', name: '管理', icon: Settings2 };
   const navigation =
     user.role === 'ADMIN'
-      ? [managementNav, { href: '/availability', name: 'MID.予定', icon: CalendarDays }]
+      ? [
+          managementNav,
+          { href: '/trials', name: '実証', icon: CalendarDays },
+          { href: '/availability', name: 'MID.予定', icon: CalendarDays },
+        ]
       : canManage(user)
-        ? [...nav, { href: '/admin', name: '管理', icon: Settings2 }]
+        ? [
+            ...nav,
+            { href: '/trials', name: '実証', icon: CalendarDays },
+            { href: '/admin', name: '管理', icon: Settings2 },
+          ]
         : nav;
   const missions = missionsOf(state),
     percent = Math.round(
@@ -114,11 +123,19 @@ function Shell() {
     );
   let content: ReactNode;
   if (user.role === 'ADMIN')
-    content = path === '/availability' ? <AvailabilityPage /> : <AdminPage />;
+    content =
+      path === '/availability' ? (
+        <AvailabilityPage />
+      ) : path === '/trials' ? (
+        <TrialRecords />
+      ) : (
+        <AdminPage />
+      );
   else if (path === '/') content = <Home />;
   else if (path === '/wbs') content = <WbsPage />;
   else if (path === '/reports') content = <ReportsPage />;
   else if (path === '/availability') content = <AvailabilityPage />;
+  else if (path === '/trials' && canManage(user)) content = <TrialRecords />;
   else if (path === '/travel') content = <TravelPage key={user.id} />;
   else if (path === '/rewards') content = <RewardsPage />;
   else if (path === '/profile') content = <ProfilePage />;
