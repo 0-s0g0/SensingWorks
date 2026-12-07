@@ -12,6 +12,24 @@ service cloud.firestore {
   function validInt(n) { return n is int && n >= 0 && n <= 100000000; }
   function reviewer() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['LEADER','OWNER','ADMIN']; }
   function participantUser(id) { return get(/databases/$(database)/documents/users/$(id)).data.active == true && get(/databases/$(database)/documents/users/$(id)).data.role != 'ADMIN'; }
+  function admin() { return member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN'; }
+  match /submissions/{id} {
+   allow read: if member();
+   allow create: if admin() && request.resource.data.keys().hasOnly(['date','authorNumber','kind','title'])
+    && request.resource.data.date is string && request.resource.data.date.matches('[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])')
+    && request.resource.data.authorNumber in [1,2,3,4,5] && request.resource.data.kind in ['Report','Research','Appendix']
+    && request.resource.data.title is string && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 500;
+   allow update, delete: if false;
+  }
+  match /submissionScores/{id} {
+   allow read: if owner() || (member() && resource.data.userId == request.auth.uid);
+   allow get: if admin() && !exists(/databases/$(database)/documents/submissionScores/$(id));
+   allow create, update: if admin() && request.resource.data.keys().hasOnly(['userId','points','updatedBy','updatedAt'])
+    && participantUser(request.resource.data.userId) && validInt(request.resource.data.points) && request.resource.data.points <= 1000000
+    && request.resource.data.updatedBy == request.auth.uid && nowIso(request.resource.data.updatedAt)
+    && (request.method == 'create' || (request.resource.data.userId == resource.data.userId && resource.data.updatedBy == request.auth.uid));
+   allow delete: if false;
+  }
   match /trialRecords/{id} {
    allow read: if owner();
    allow create, update: if member() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN'
@@ -597,7 +615,7 @@ service cloud.firestore {
   }
   match /activityLogs/{id} {
    allow read: if member();
-   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['実証記録を削除','実証記録を保存','開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','その他加算を保存','工程を作成・編集・削除・アーカイブ','報酬条件を保存','報酬条件を確認','成果を提出','成果を承認・差し戻し','確認コメントを記録','確定済み報酬を訂正','支払い状態を変更','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
+   allow create: if member() && request.resource.data.keys().hasOnly(['userId','action','createdAt']) && request.resource.data.userId==request.auth.uid && request.resource.data.action in ['提出物を登録','提出物のポイントを保存','実証記録を削除','実証記録を保存','開始日を更新','担当者を変更','中工程を保存','大工程名を更新','工程を作成・編集・削除','中工程を開始','終了報告を保存','終了報告をレビュー','週報を保存','MID.予定を更新','支払済みを記録','支払明細を保存','月額AI利用料を設定','週次の点数を保存','その他加算を保存','工程を作成・編集・削除・アーカイブ','報酬条件を保存','報酬条件を確認','成果を提出','成果を承認・差し戻し','確認コメントを記録','確定済み報酬を訂正','支払い状態を変更','ユーザー番号を設定','交通費申請を保存','交通費申請を審査','交通費の経路を保存','交通費なしの申告を更新'];
    allow update,delete: if false;
   }
   match /{document=**} { allow read,write: if false; }

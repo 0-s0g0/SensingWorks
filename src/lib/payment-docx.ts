@@ -82,7 +82,7 @@ async function termsDocx(p: PaymentStatement, name: string, outputDate: string) 
         ? l.wbsCode
           ? `中工程 ${l.wbsCode} ${l.missionTitle}${l.reason ? `（${clip(l.reason)}）` : ''}`
           : `その他：${clip(l.reason ?? '')}`
-        : l.kind === 'trial'
+        : l.kind === 'trial' || l.kind === 'submission'
           ? `${l.missionTitle}（${clip(l.reason ?? '')}）`
           : l.kind === 'correction'
             ? `訂正：${l.wbsCode} ${l.missionTitle}（${clip(l.reason ?? '')}）`

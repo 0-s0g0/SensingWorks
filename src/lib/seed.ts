@@ -170,6 +170,8 @@ export function createSeed(): State {
 export function initialProject(): State {
   return {
     ...structuredClone(petPocInitial),
+    submissions: [],
+    submissionScores: [],
     trialRecords: [],
     paymentStatements: [],
     paymentRevisions: [],

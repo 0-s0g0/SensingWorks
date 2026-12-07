@@ -1,6 +1,7 @@
 import type { State } from './domain';
 import { format } from './time';
 import { trialDescription, trialPointCents } from './trials';
+import { initialSubmissions } from './submissions';
 
 /**
  * 報酬の決め方（新方式＝「報酬条件」方式）の共通定義です。
@@ -180,7 +181,7 @@ export type PaymentState = {
 /** 発行する明細に写す1行（確定した報酬、または訂正）。 */
 export type StatementLine = {
   /** 'other' は、明細を発行するときに管理者が加える「その他」のポイント（任意）です。 */
-  kind: 'reward' | 'correction' | 'other' | 'trial';
+  kind: 'reward' | 'correction' | 'other' | 'trial' | 'submission';
   refId: string;
   termId: string;
   missionTitle: string;
@@ -349,9 +350,35 @@ export function statementLines(state: State, userId: string, month: string): Sta
         ledgerId: c.ledgerId,
       };
     });
-  return [...rewards, ...corrections, ...trialLines(state, userId, month)].sort((a, b) =>
-    a.refId.localeCompare(b.refId),
-  );
+  return [
+    ...rewards,
+    ...corrections,
+    ...trialLines(state, userId, month),
+    ...submissionLines(state, userId, month),
+  ].sort((a, b) => a.refId.localeCompare(b.refId));
+}
+export function submissionLines(state: State, userId: string, month: string): StatementLine[] {
+  if (state.users.find((u) => u.id === userId)?.role !== 'TEAM') return [];
+  const entries = [...initialSubmissions, ...(state.submissions ?? [])];
+  return (state.submissionScores ?? [])
+    .filter((score) => score.userId === userId)
+    .flatMap((score) => {
+      const entry = entries.find((x) => x.id === score.id);
+      if (!entry || !entry.date.startsWith(`${month}-`)) return [];
+      return [
+        {
+          kind: 'submission' as const,
+          refId: `submission_${entry.id}`,
+          termId: '',
+          missionTitle: `${entry.kind} ${entry.date} ${entry.title}`,
+          wbsCode: '',
+          termVersion: 0,
+          points: score.points,
+          countedMonth: month,
+          reason: '報告書の提出日で計上',
+        },
+      ];
+    });
 }
 export function trialLines(state: State, userId: string, month: string): StatementLine[] {
   return (state.trialRecords ?? [])

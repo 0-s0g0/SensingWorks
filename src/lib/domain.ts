@@ -1,5 +1,6 @@
 import { validateClaim, validateRoute, type TravelClaim, type TravelTemplate } from './travel';
 import { validateTrial, type TrialRecord } from './trials';
+import { initialSubmissions, type Submission, type SubmissionScore } from './submissions';
 import {
   validPaymentDate,
   preparePayment,
@@ -169,6 +170,8 @@ export type Availability = {
 };
 export type ActivityLog = { id: string; userId: string; action: string; createdAt: string };
 export type State = {
+  submissions: Submission[];
+  submissionScores: SubmissionScore[];
   trialRecords: TrialRecord[];
   users: Profile[];
   projects: Project[];
@@ -197,6 +200,8 @@ export type State = {
 };
 export type Action = {
   type:
+    | 'submissionAdd'
+    | 'submissionScore'
     | 'trialSave'
     | 'trialDelete'
     | 'schedule'
@@ -258,6 +263,8 @@ export const inWeek = (date: string | null, week = weekOf()) =>
   format(date, 'yyyy-MM-dd') >= week &&
   format(date, 'yyyy-MM-dd') < format(addDays(jstDate(week), 7), 'yyyy-MM-dd');
 export const emptyState = (): State => ({
+  submissions: [],
+  submissionScores: [],
   trialRecords: [],
   users: [],
   projects: [],
@@ -373,6 +380,52 @@ export function transition(state: State, action: Action, actor: Profile): State 
       throw Error('報酬条件を作成済みの担当者は外せません。');
   };
   switch (action.type) {
+    case 'submissionAdd': {
+      if (actor.role !== 'ADMIN') throw Error('提出物はADMINが登録できます。');
+      const date = String(p.date ?? '');
+      const authorNumber = Number(p.authorNumber);
+      const kind = String(p.kind ?? '');
+      const title = String(p.title ?? '').trim();
+      if (
+        !validPaymentDate(date) ||
+        ![1, 2, 3, 4, 5].includes(authorNumber) ||
+        !['Report', 'Research', 'Appendix'].includes(kind) ||
+        !title ||
+        title.length > 500
+      )
+        throw Error('提出日・担当者・種類・タイトルを確認してください。');
+      s.submissions.push({ id: uid(), date, authorNumber, kind, title });
+      break;
+    }
+    case 'submissionScore': {
+      if (actor.role !== 'ADMIN') throw Error('ポイントはADMINが入力できます。');
+      const id = String(p.id ?? '');
+      const userId = String(p.userId ?? '');
+      const points = Number(p.points);
+      const priorScore = s.submissionScores.find((x) => x.id === id);
+      if (priorScore && priorScore.updatedBy !== actor.id)
+        throw Error('他の管理者が入力したポイントは変更できません。');
+      const submission = [...initialSubmissions, ...s.submissions].find((x) => x.id === id);
+      const participant = s.users.find((u) => u.id === userId && isParticipant(u));
+      const matches = s.users.filter(
+        (u) => isParticipant(u) && u.userNumber === submission?.authorNumber,
+      );
+      if (
+        !submission ||
+        !participant ||
+        (priorScore
+          ? priorScore.userId !== userId
+          : matches.length !== 1 || matches[0].id !== userId)
+      )
+        throw Error('提出物と担当者のユーザー番号を確認してください。');
+      if (!id || !Number.isSafeInteger(points) || points < 0 || points > 1000000)
+        throw Error('担当者とポイント（0以上の整数）を確認してください。');
+      s.submissionScores = [
+        ...s.submissionScores.filter((x) => x.id !== id),
+        { id, userId, points, updatedBy: actor.id, updatedAt: now },
+      ];
+      break;
+    }
     case 'trialDelete': {
       if (actor.role !== 'ADMIN') throw Error('実証記録の削除にはADMIN権限が必要です。');
       const record = s.trialRecords.find((x) => x.id === String(p.id ?? ''));
@@ -1423,6 +1476,8 @@ export function transition(state: State, action: Action, actor: Profile): State 
     id: uid(),
     userId: actor.id,
     action: {
+      submissionAdd: '提出物を登録',
+      submissionScore: '提出物のポイントを保存',
       trialSave: '実証記録を保存',
       trialDelete: '実証記録を削除',
       schedule: '開始日を更新',

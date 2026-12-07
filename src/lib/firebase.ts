@@ -78,6 +78,7 @@ export async function ensureProfile() {
   return u.uid;
 }
 const collections: (keyof State)[] = [
+  'submissions',
   'users',
   'projects',
   'wbsItems',
@@ -110,12 +111,14 @@ export function subscribeWorkspace(
       ]
     : [...collections];
   keys.push('travelClaims', 'travelTemplates', 'travelDeclarations');
+  keys.push('submissionScores');
   // 報酬条件・提出・コメントは、LEADERと管理者は全件、それ以外は自分の分だけを読みます。
   keys.push('termAnchors', 'rewardTerms', 'rewardSubmissions', 'rewardComments');
   if (!manager) keys.push('rewardLedger', 'rewardCorrections', 'paymentStates');
   const reviewer = manager || role === 'LEADER';
   const own = (key: keyof State) =>
     key === 'travelTemplates' ||
+    (key === 'submissionScores' && !manager) ||
     (['travelClaims', 'travelDeclarations'].includes(key) && !manager) ||
     (['rewardLedger', 'rewardCorrections', 'paymentStates'].includes(key) && !manager) ||
     (['rewardTerms', 'rewardSubmissions', 'rewardComments'].includes(key) && !reviewer);

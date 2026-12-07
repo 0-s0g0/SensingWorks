@@ -748,7 +748,10 @@ function LinesTable({ lines }: { lines: StatementLine[] }) {
               <td>{l.points} pt</td>
               <td>{l.countedMonth}</td>
               <td className="prewrap">
-                {l.kind === 'correction' || l.kind === 'other' || l.kind === 'trial'
+                {l.kind === 'correction' ||
+                l.kind === 'other' ||
+                l.kind === 'trial' ||
+                l.kind === 'submission'
                   ? l.reason
                   : `${l.terms?.criteria ?? ''}（期限 ${l.terms?.deadline ?? ''}）`}
               </td>

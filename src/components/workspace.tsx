@@ -61,9 +61,10 @@ import { defaultAccess } from '@/lib/access-config';
 import { People, MissionPanel } from './mission-panel';
 import { AvailabilityPage } from './availability';
 import { TrialRecords } from './trial-records';
+import { SubmissionsPage } from './submissions';
 const nav = [
   { href: '/', name: 'ホーム', icon: LayoutDashboard },
-  { href: '/wbs', name: 'WBS', icon: FolderTree },
+  { href: '/submissions', name: '提出物', icon: FolderTree },
   { href: '/reports', name: '週報', icon: FileText },
   { href: '/availability', name: 'MID.予定', icon: CalendarDays },
   { href: '/travel', name: '交通費', icon: FileText },
@@ -89,7 +90,7 @@ function Shell() {
       ready &&
       authenticated &&
       user.role === 'ADMIN' &&
-      !['/admin', '/availability', '/trials'].includes(path)
+      !['/admin', '/availability', '/trials', '/submissions'].includes(path)
     )
       router.replace('/admin');
   }, [ready, authenticated, user.role, path, router]);
@@ -106,6 +107,7 @@ function Shell() {
     user.role === 'ADMIN'
       ? [
           managementNav,
+          { href: '/submissions', name: '提出物', icon: FolderTree },
           { href: '/trials', name: '実証', icon: CalendarDays },
           { href: '/availability', name: 'MID.予定', icon: CalendarDays },
         ]
@@ -126,12 +128,15 @@ function Shell() {
     content =
       path === '/availability' ? (
         <AvailabilityPage />
+      ) : path === '/submissions' ? (
+        <SubmissionsPage />
       ) : path === '/trials' ? (
         <TrialRecords />
       ) : (
         <AdminPage />
       );
   else if (path === '/') content = <Home />;
+  else if (path === '/submissions') content = <SubmissionsPage />;
   else if (path === '/wbs') content = <WbsPage />;
   else if (path === '/reports') content = <ReportsPage />;
   else if (path === '/availability') content = <AvailabilityPage />;
@@ -171,7 +176,7 @@ function Shell() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <p className="nav-caption">バージョン 2.1</p>
+          <p className="nav-caption">バージョン 3.1</p>
           <div className="project-progress">
             <div>
               <span>プロジェクト進捗</span>
@@ -391,8 +396,8 @@ function Home() {
       </p>
       <div className="section-title">
         <h2>自分の担当ミッション</h2>
-        <Link href="/wbs">
-          全体をWBSで確認 <ArrowRight size={14} />
+        <Link href="/submissions">
+          提出物を確認 <ArrowRight size={14} />
         </Link>
       </div>
       <MissionTable items={mine} />

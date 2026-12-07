@@ -171,6 +171,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     ...state,
     users: [...state.users].sort(compareUsers),
     travelTemplates: state.travelTemplates.filter((t) => t.userId === user.id),
+    submissionScores: canManage(user) ? state.submissionScores : mine(state.submissionScores),
     ...(!canManage(user)
       ? {
           trialRecords: [],

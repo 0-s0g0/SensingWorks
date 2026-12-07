@@ -64,6 +64,29 @@ beforeEach(async () => {
 afterAll(async () => {
   await env.cleanup();
 });
+it('restricts submission scoring to ADMIN and scores to the relevant member', async () => {
+  const actor = { id: 'admin-score', name: '管理', role: 'ADMIN' as const, active: true };
+  await env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), 'users', actor.id), {
+      name: actor.name,
+      role: actor.role,
+      active: true,
+    });
+  });
+  const state = createSeed();
+  state.users.push(actor);
+  state.users.find((u) => u.id === 'demo-aoki')!.userNumber = 1;
+  const action = {
+    type: 'submissionScore' as const,
+    payload: { id: 'image-1', userId: 'demo-aoki', points: 70 },
+  };
+  await assertSucceeds(saveAction(state, action, actor, as(actor.id) as unknown as Firestore));
+  await assertSucceeds(getDoc(doc(as('demo-aoki'), 'submissionScores', 'image-1')));
+  await assertFails(getDoc(doc(as('demo-tanaka'), 'submissionScores', 'image-1')));
+  await assertFails(
+    updateDoc(doc(as('demo-aoki'), 'submissionScores', 'image-1'), { points: 100 }),
+  );
+});
 it('stores trial hours and fractional points without allowing other users to alter records', async () => {
   const actor = { id: 'admin', name: '管理', role: 'ADMIN' as const, active: true };
   await env.withSecurityRulesDisabled(async (c) => {
