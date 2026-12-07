@@ -121,8 +121,8 @@ it('stores trial hours and fractional points without allowing other users to alt
   const statement = await getDoc(
     doc(as(actor.id), 'paymentStatements', 'demo-aoki_2026-11-01_2026-11-30'),
   );
-  expect(statement.data()?.calculation.points).toBe(22.5);
-  expect(statement.data()?.calculation.total).toBe(2250);
+  expect(statement.data()?.calculation.points).toBe(19.5);
+  expect(statement.data()?.calculation.total).toBe(1950);
 });
 it('blocks unauthenticated access, reward reads, embedded money and privilege escalation', async () => {
   const a = as('demo-aoki');

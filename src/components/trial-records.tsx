@@ -97,7 +97,7 @@ export function TrialRecords() {
                 placeholder="時間"
               />
             </Field>
-            <Field label="同乗（15pt / 時間）">
+            <Field label="同乗（12pt / 時間）">
               <input
                 type="number"
                 min="0"

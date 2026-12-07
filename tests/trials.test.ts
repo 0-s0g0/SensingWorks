@@ -19,11 +19,11 @@ const entry: TrialRecord = {
 };
 const admin = { id: 'admin', name: '管理', role: 'ADMIN' as const, active: true };
 it('calculates several activities for a participant on a trial day including fractional hours', () => {
-  expect(trialPointCents(entry)).toBe(5750);
+  expect(trialPointCents(entry)).toBe(5150);
   const state = createSeed();
   const updated = transition(state, { type: 'trialSave', payload: { item: entry } }, admin);
   expect(state.trialRecords).toEqual([]);
-  expect(linePoints(trialLines(updated, entry.userId, '2026-11'))).toBe(57.5);
+  expect(linePoints(trialLines(updated, entry.userId, '2026-11'))).toBe(51.5);
   expect(trialLines(updated, entry.userId, '2026-12')).toHaveLength(0);
   const lines = trialLines(updated, entry.userId, '2026-11');
   expect(
@@ -40,7 +40,7 @@ it('calculates several activities for a participant on a trial day including fra
       method: 'terms',
       lines,
     }).total,
-  ).toBe(5750);
+  ).toBe(5150);
 });
 it('prevents changes to entries created by another user', () => {
   const state = createSeed();

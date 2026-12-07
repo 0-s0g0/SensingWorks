@@ -31,7 +31,7 @@ export function validateTrial(t: TrialRecord) {
 export function trialPointCents(t: TrialRecord) {
   return (
     15 * Math.round(t.drivingHours * 100) +
-    15 * Math.round(t.passengerHours * 100) +
+    12 * Math.round(t.passengerHours * 100) +
     t.otherRate * Math.round(t.otherHours * 100)
   );
 }
@@ -39,7 +39,7 @@ export function trialPointCents(t: TrialRecord) {
 export function trialDescription(t: TrialRecord) {
   return [
     t.drivingHours ? `運転 15pt × ${t.drivingHours}h` : '',
-    t.passengerHours ? `同乗 15pt × ${t.passengerHours}h` : '',
+    t.passengerHours ? `同乗 12pt × ${t.passengerHours}h` : '',
     t.otherHours ? `その他（${t.otherDescription}） ${t.otherRate}pt × ${t.otherHours}h` : '',
   ]
     .filter(Boolean)
