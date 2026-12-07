@@ -154,6 +154,7 @@ function Shell() {
           ))}
         </nav>
         <div className="sidebar-bottom">
+          <p className="nav-caption">バージョン 2.1</p>
           <div className="project-progress">
             <div>
               <span>プロジェクト進捗</span>
