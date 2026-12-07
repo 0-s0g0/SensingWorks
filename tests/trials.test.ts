@@ -4,6 +4,7 @@ import { transition } from '../src/lib/domain';
 import { trialPointCents, type TrialRecord } from '../src/lib/trials';
 import { trialLines, linePoints } from '../src/lib/rewards';
 import { calculateTermsPayment } from '../src/lib/payment';
+import { monthlySettlement } from '../src/lib/settlement';
 
 const entry: TrialRecord = {
   id: 'trial-1',
@@ -52,6 +53,44 @@ it('prevents changes to entries created by another user', () => {
       { ...admin, id: 'other-admin' },
     ),
   ).toThrow();
+});
+
+it('shows current trial points separately from the issued statement without changing its total', () => {
+  const state = createSeed();
+  const saved = transition(state, { type: 'trialSave', payload: { item: entry } }, admin);
+  const issued = transition(
+    saved,
+    {
+      type: 'payment',
+      payload: {
+        item: {
+          id: `${entry.userId}_2026-11-01_2026-11-30`,
+          userId: entry.userId,
+          periodStart: '2026-11-01',
+          periodEnd: '2026-11-30',
+          aiFee: 0,
+          travelCost: 0,
+          fixedFee: 0,
+          otherPoints: 0,
+          otherNote: '',
+          otherMissionId: '',
+          changeReason: '',
+        },
+      },
+    },
+    admin,
+  );
+  const changed = transition(
+    issued,
+    { type: 'trialSave', payload: { item: { ...issued.trialRecords[0], passengerHours: 3 } } },
+    admin,
+  );
+  const row = monthlySettlement(changed, '2026-11').find((r) => r.person.id === entry.userId)!;
+  expect(row.savedTrialPoints).toBe(51.5);
+  expect(row.trialPoints).toBe(63.5);
+  expect(row.points).toBe(51.5);
+  expect(row.result?.total).toBe(5150);
+  expect(row.issues).toContain('実証ポイントに差額あり');
 });
 
 it('moves or deletes only the selected admin-created record and preserves issued snapshots', () => {

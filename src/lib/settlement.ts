@@ -57,6 +57,11 @@ export function monthlySettlement(state: State, month: string) {
         : [];
       const fixedPay =
         fixedRole && lines.length === 0 && !statement?.lines?.some((l) => l.kind === 'trial');
+      const trialPoints = linePoints(trialLines(state, person.id, month));
+      const savedTrialPoints =
+        statement?.method === 'terms'
+          ? linePoints((statement.lines ?? []).filter((l) => l.kind === 'trial'))
+          : null;
       const declaration = state.travelDeclarations.find(
         (d) => d.userId === person.id && d.month === month,
       );
@@ -92,6 +97,8 @@ export function monthlySettlement(state: State, month: string) {
       const issues: string[] = [];
       if (statement?.calculation && statement.calculation.points !== livePoints)
         issues.push(termsMonth ? '発行後にポイントの確定・訂正あり' : '保存後にポイント変更あり');
+      if (statement && savedTrialPoints !== null && savedTrialPoints !== trialPoints)
+        issues.push('実証ポイントに差額あり');
       if (statement && statement.travelCost !== travel) issues.push('交通費に差額あり');
       if (!statement) issues.push('明細未作成');
       if (draftCount) issues.push(`交通費の下書き ${draftCount}件`);
@@ -126,6 +133,8 @@ export function monthlySettlement(state: State, month: string) {
         openRewards: open,
         points: result?.points ?? livePoints,
         livePoints,
+        trialPoints,
+        savedTrialPoints,
         fixedFee: statement?.fixedFee ?? suggestedFixedFee(state, person.id),
         aiFee:
           statement?.aiFee ?? state.aiFeeSettings.find((s) => s.id === person.id)?.monthlyFee ?? 0,

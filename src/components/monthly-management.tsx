@@ -151,6 +151,7 @@ export function MonthlyManagement() {
                 <th scope="col">メンバー</th>
                 {termsMonth && <th scope="col">固定委託料</th>}
                 <th scope="col">確定ポイント</th>
+                {termsMonth && <th scope="col">実証ポイント（内数）</th>}
                 <th scope="col">{termsMonth ? '変動委託料' : '作業報酬'}</th>
                 <th scope="col">AI利用料</th>
                 <th scope="col">交通費</th>
@@ -187,6 +188,23 @@ export function MonthlyManagement() {
                         <small className="cell-note">現在 {r.livePoints} pt</small>
                       )}
                   </td>
+                  {termsMonth && (
+                    <td>
+                      {r.savedTrialPoints === null
+                        ? `${r.trialPoints} pt`
+                        : `${r.savedTrialPoints} pt`}
+                      {r.statement &&
+                        r.savedTrialPoints !== null &&
+                        r.savedTrialPoints !== r.trialPoints && (
+                          <small className="cell-note">
+                            現在 {r.trialPoints} pt（明細の訂正が必要）
+                          </small>
+                        )}
+                      {r.statement && r.savedTrialPoints === null && r.trialPoints > 0 && (
+                        <small className="cell-note">旧方式の明細には自動反映されません</small>
+                      )}
+                    </td>
+                  )}
                   <td>
                     {termsMonth
                       ? r.fixedPay
@@ -261,6 +279,8 @@ export function MonthlyManagement() {
         <p className="help-text">
           {start} 〜 {end}
           （日本時間・月末締め、翌月15日払い）。
+          {termsMonth &&
+            '実証ポイントは報酬条件方式の確定ポイントの内訳です。発行済み明細と現在の記録が異なる場合は、現在の値を併記します。'}
           {termsMonth
             ? `確定ポイントは「提出日（日本時間）の月」に計上します（承認日では動きません）。1pt＝${pointYen}円・税込。支払合計は発行時点の金額で表示し、明細未発行の人は含みません。ポイントが未確定の分は「確認待ち」「差し戻し」「未提出」として別に表示します。`
             : '確定ポイントは旧方式の記録（週・月で集計）です。支払合計は保存時点の金額で表示し（旧形式の明細は現在のポイントで計算）、明細未作成の人は含みません。'}
