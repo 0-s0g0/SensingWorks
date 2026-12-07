@@ -88,7 +88,12 @@ it('stores trial hours and fractional points without allowing other users to alt
     createdAt: '',
   };
   await assertSucceeds(
-    saveAction(state, { type: 'trialSave', payload: { item } }, actor, as(actor.id) as unknown as Firestore),
+    saveAction(
+      state,
+      { type: 'trialSave', payload: { item } },
+      actor,
+      as(actor.id) as unknown as Firestore,
+    ),
   );
   const saved = transition(state, { type: 'trialSave', payload: { item } }, actor);
   await assertFails(updateDoc(doc(as('demo-aoki'), 'trialRecords', item.id), { drivingHours: 5 }));
@@ -123,6 +128,8 @@ it('stores trial hours and fractional points without allowing other users to alt
   );
   expect(statement.data()?.calculation.points).toBe(19.5);
   expect(statement.data()?.calculation.total).toBe(1950);
+  await assertFails(deleteDoc(doc(as('demo-aoki'), 'trialRecords', item.id)));
+  await assertSucceeds(deleteDoc(doc(as(actor.id), 'trialRecords', item.id)));
 });
 it('blocks unauthenticated access, reward reads, embedded money and privilege escalation', async () => {
   const a = as('demo-aoki');

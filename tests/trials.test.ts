@@ -53,3 +53,27 @@ it('prevents changes to entries created by another user', () => {
     ),
   ).toThrow();
 });
+
+it('moves or deletes only the selected admin-created record and preserves issued snapshots', () => {
+  const state = createSeed();
+  const saved = transition(state, { type: 'trialSave', payload: { item: entry } }, admin);
+  const snapshot = trialLines(saved, entry.userId, '2026-11');
+  const moved = transition(
+    saved,
+    { type: 'trialSave', payload: { item: { ...saved.trialRecords[0], date: '2026-12-01' } } },
+    admin,
+  );
+  expect(trialLines(moved, entry.userId, '2026-11')).toHaveLength(0);
+  expect(trialLines(moved, entry.userId, '2026-12')).toHaveLength(1);
+  expect(snapshot[0].countedMonth).toBe('2026-11');
+  expect(() =>
+    transition(
+      moved,
+      { type: 'trialDelete', payload: { id: entry.id } },
+      { ...admin, id: 'other-admin' },
+    ),
+  ).toThrow();
+  const deleted = transition(moved, { type: 'trialDelete', payload: { id: entry.id } }, admin);
+  expect(deleted.trialRecords).toHaveLength(0);
+  expect(moved.trialRecords).toHaveLength(1);
+});

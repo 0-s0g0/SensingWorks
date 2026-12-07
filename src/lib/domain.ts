@@ -198,6 +198,7 @@ export type State = {
 export type Action = {
   type:
     | 'trialSave'
+    | 'trialDelete'
     | 'schedule'
     | 'assignment'
     | 'mission'
@@ -372,6 +373,14 @@ export function transition(state: State, action: Action, actor: Profile): State 
       throw Error('報酬条件を作成済みの担当者は外せません。');
   };
   switch (action.type) {
+    case 'trialDelete': {
+      if (actor.role !== 'ADMIN') throw Error('実証記録の削除にはADMIN権限が必要です。');
+      const record = s.trialRecords.find((x) => x.id === String(p.id ?? ''));
+      if (!record || record.createdBy !== actor.id)
+        throw Error('自分が登録した実証記録のみ削除できます。');
+      s.trialRecords = s.trialRecords.filter((x) => x.id !== record.id);
+      break;
+    }
     case 'trialSave': {
       if (actor.role !== 'ADMIN') throw Error('実証記録はADMINが入力します。');
       const raw = p.item as TrialRecord;
@@ -1415,6 +1424,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
     userId: actor.id,
     action: {
       trialSave: '実証記録を保存',
+      trialDelete: '実証記録を削除',
       schedule: '開始日を更新',
       assignment: '担当者を変更',
       mission: '中工程を保存',

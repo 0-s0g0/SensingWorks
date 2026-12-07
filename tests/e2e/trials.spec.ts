@@ -25,4 +25,12 @@ test('open a trial date and save multiple participation roles', async ({ page })
   await page.reload();
   await page.getByRole('button', { name: `${date} 1件 開く` }).click();
   await expect(page.getByText('運転 15pt × 1h、同乗 12pt × 2h ＝ 39 pt')).toBeVisible();
+  await page.getByRole('button', { name: '編集', exact: true }).click();
+  await page.getByLabel('実証日を変更').fill('2026-12-01');
+  await page.getByRole('button', { name: '変更を保存' }).click();
+  await expect(page.getByRole('heading', { name: '2026-12-01 の実証' })).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '削除', exact: true }).click();
+  await expect(page.getByText('実証記録を削除しました。')).toBeVisible();
+  await expect(page.getByText('この日の実証記録はまだありません。')).toBeVisible();
 });
