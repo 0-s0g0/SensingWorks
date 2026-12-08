@@ -18,7 +18,6 @@ import {
   Download,
   Radio,
   ChevronRight,
-  LayoutDashboard,
   FolderTree,
   FileText,
   CalendarDays,
@@ -62,7 +61,6 @@ import { AvailabilityPage } from './availability';
 import { TrialRecords } from './trial-records';
 import { SubmissionsPage } from './submissions';
 const nav = [
-  { href: '/', name: 'ホーム', icon: LayoutDashboard },
   { href: '/submissions', name: '提出物', icon: FolderTree },
   { href: '/reports', name: '週報', icon: FileText },
   { href: '/availability', name: 'MID.予定', icon: CalendarDays },
@@ -91,6 +89,8 @@ function Shell() {
       !['/admin', '/availability', '/trials', '/submissions'].includes(path)
     )
       router.replace('/admin');
+    else if (ready && authenticated && user.role !== 'ADMIN' && path === '/')
+      router.replace('/submissions');
   }, [ready, authenticated, user.role, path, router]);
   if (!ready)
     return (
@@ -133,7 +133,7 @@ function Shell() {
       ) : (
         <AdminPage />
       );
-  else if (path === '/') content = <Home />;
+  else if (path === '/') content = <SubmissionsPage />;
   else if (path === '/submissions') content = <SubmissionsPage />;
   else if (path === '/wbs') content = <WbsPage />;
   else if (path === '/reports') content = <ReportsPage />;
@@ -156,7 +156,7 @@ function Shell() {
         />
       )}
       <aside className={`sidebar ${mobile ? 'visible' : ''}`}>
-        <Link href={user.role === 'ADMIN' ? '/admin' : '/'} className="brand">
+        <Link href={user.role === 'ADMIN' ? '/admin' : '/submissions'} className="brand">
           <span className="brand-icon">
             <Radio size={23} />
           </span>

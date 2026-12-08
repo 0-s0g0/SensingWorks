@@ -37,7 +37,9 @@ for (const role of ['TEAM', 'LEADER'] as const) {
     await page.addInitScript(({ state, userId }) => {
       localStorage.setItem('sensingworks-firebase-demo-v2', JSON.stringify({ state, userId }));
     }, { state, userId: person.id });
-    await page.goto('/submissions');
+    await page.goto('/');
+    await expect(page).toHaveURL(/\/submissions\/?$/);
+    await expect(page.getByRole('link', { name: 'ホーム', exact: true })).toHaveCount(0);
     const table = page.getByRole('table', { name: '週ごとの提出数' });
     await expect(table.getByRole('columnheader', { name: '砂田' })).toBeVisible();
     await expect(table.getByRole('columnheader', { name: '濵小路' })).toHaveCount(0);
