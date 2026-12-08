@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { addDays, addMonths, endOfMonth, getDay, startOfMonth } from 'date-fns';
 import { useStore } from '@/lib/store';
 import { canManage, isParticipant, yen } from '@/lib/domain';
 import {
@@ -9,13 +10,13 @@ import {
   type TravelRoute,
   type TravelClaim,
 } from '@/lib/travel';
-import { format } from '@/lib/time';
+import { format, jstDate } from '@/lib/time';
 import { validPaymentDate } from '@/lib/payment';
 import { Button } from './ui/button';
 import { Field, Notice, PageHeading } from './ui/primitives';
 export function TravelPage() {
   const { state, user } = useStore();
-  const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [date, setDate] = useState<string | null>(null);
   const [month, setMonth] = useState(format(new Date(), 'yyyy-MM'));
   const [person, setPerson] = useState(user.id);
   const saved = state.travelClaims.find((c) => c.userId === user.id && c.date === date);
@@ -29,30 +30,30 @@ export function TravelPage() {
         title="交通費"
         description="日ごとの交通費を保存・申請できます。よく使う経路は保存して再利用できます。"
       />
-      {isParticipant(user) && (
-        <section className="panel detail-section">
-          <h2>自分の交通費を入力</h2>
-          <Field label="利用日">
-            <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
-          </Field>
-          <TravelForm key={user.id + date + JSON.stringify(saved)} date={date} saved={saved} />
-        </section>
-      )}
       <section className="panel detail-section">
-        <h2>交通費の申請一覧</h2>
+        <h2>交通費カレンダー</h2>
         <div className="form-grid">
           <Field label="表示月">
             <input
               type="month"
               value={month}
               onChange={(e) => {
-                if (validPaymentDate(`${e.target.value}-01`)) setMonth(e.target.value);
+                if (validPaymentDate(`${e.target.value}-01`)) {
+                  setMonth(e.target.value);
+                  setDate(null);
+                }
               }}
             />
           </Field>
           {canManage(user) && (
             <Field label="申請者">
-              <select value={person} onChange={(e) => setPerson(e.target.value)}>
+              <select
+                value={person}
+                onChange={(e) => {
+                  setPerson(e.target.value);
+                  setDate(null);
+                }}
+              >
                 <option value={user.id}>自分</option>
                 {state.users
                   .filter((u) => isParticipant(u) && u.id !== user.id)
@@ -65,6 +66,80 @@ export function TravelPage() {
             </Field>
           )}
         </div>
+        <div className="travel-calendar-toolbar">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setMonth(format(addMonths(jstDate(`${month}-01`), -1), 'yyyy-MM'));
+              setDate(null);
+            }}
+          >
+            前の月
+          </Button>
+          <strong>{format(jstDate(`${month}-01`), 'yyyy年M月')}</strong>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setMonth(format(addMonths(jstDate(`${month}-01`), 1), 'yyyy-MM'));
+              setDate(null);
+            }}
+          >
+            次の月
+          </Button>
+        </div>
+        <p className="travel-calendar-help">日付を選ぶと、その日の交通費を確認・申請できます。</p>
+        <div className="travel-calendar-legend" aria-label="交通費の状態">
+          {(['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED'] as const).map((status) => (
+            <span key={status}>
+              <i className={`travel-status-${status.toLowerCase()}`} />
+              {travelStatusLabels[status]}
+            </span>
+          ))}
+        </div>
+        <div className="travel-calendar" role="region" aria-label={`${month}の交通費カレンダー`}>
+          {['日', '月', '火', '水', '木', '金', '土'].map((d) => (
+            <div key={d} className="travel-weekday">
+              {d}
+            </div>
+          ))}
+          {Array.from({ length: getDay(startOfMonth(jstDate(`${month}-01`))) }, (_, i) => (
+            <div key={`empty-${i}`} aria-hidden="true" />
+          ))}
+          {Array.from(
+            { length: Number(format(endOfMonth(jstDate(`${month}-01`)), 'd')) },
+            (_, i) => {
+              const day = format(addDays(jstDate(`${month}-01`), i), 'yyyy-MM-dd');
+              const claim = claims.find((c) => c.date === day);
+              return (
+                <button
+                  key={day}
+                  type="button"
+                  className={`travel-day ${claim ? `travel-status-${claim.status.toLowerCase()}` : ''} ${date === day ? 'selected' : ''}`}
+                  aria-label={`${day} ${claim ? travelStatusLabels[claim.status] : '未登録'}`}
+                  aria-pressed={date === day}
+                  onClick={() => setDate(day)}
+                >
+                  <strong>{i + 1}</strong>
+                  {claim && <span>{travelStatusLabels[claim.status]}</span>}
+                </button>
+              );
+            },
+          )}
+        </div>
+        {date && person === user.id && isParticipant(user) && (
+          <div className="travel-selected-day">
+            <h3>{format(jstDate(date), 'M月d日')}の交通費</h3>
+            <TravelForm key={user.id + date + JSON.stringify(saved)} date={date} saved={saved} />
+          </div>
+        )}
+        {date && person !== user.id && (
+          <p>
+            {date}：
+            {claims.find((c) => c.date === date)
+              ? travelStatusLabels[claims.find((c) => c.date === date)!.status]
+              : '交通費の登録はありません'}
+          </p>
+        )}
         {person === user.id && isParticipant(user) && (
           <NoTravelDeclaration key={user.id + month} month={month} />
         )}
@@ -107,7 +182,13 @@ export function TravelPage() {
                   <td>{travelStatusLabels[c.status]}</td>
                   <td>
                     {c.userId === user.id && c.status !== 'APPROVED' && (
-                      <Button variant="outline" onClick={() => setDate(c.date)}>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          setDate(c.date);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                      >
                         編集
                       </Button>
                     )}
@@ -125,6 +206,8 @@ export function TravelPage() {
 function TravelForm({ date, saved }: { date: string; saved?: TravelClaim }) {
   const { state, user, act, busy } = useStore();
   const [route, setRoute] = useState<TravelRoute>(saved ?? emptyRoute());
+  const [selectedRoute, setSelectedRoute] = useState('');
+  const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const templates = state.travelTemplates.filter((t) => t.userId === user.id);
@@ -172,22 +255,22 @@ function TravelForm({ date, saved }: { date: string; saved?: TravelClaim }) {
         void save((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ?? 'draft');
       }}
     >
-      <p>
-        1日1件で保存します。同じ日の保存は更新になります。申請後はADMINが来訪を確認します。不承認の場合は修正して再申請できます。承認済みの申請は変更できません。
-      </p>
+      <p>保存した経路を選ぶか、新しい経路を追加してください。1日1件の申請です。</p>
       {saved && <p role="status">保存状態：{travelStatusLabels[saved.status]}</p>}
       <fieldset
         disabled={saved?.status === 'APPROVED'}
         style={{ border: 0, padding: 0, margin: 0 }}
       >
-        <Field label="保存した経路を呼び出す">
+        <Field label="保存した経路を選択">
           <select
-            value=""
+            value={selectedRoute}
             onChange={(e) => {
               const t = templates.find((t) => t.id === e.target.value);
               if (t) {
                 setRoute(t);
                 setName(t.name);
+                setSelectedRoute(t.id);
+                setEditing(false);
               }
             }}
           >
@@ -199,79 +282,128 @@ function TravelForm({ date, saved }: { date: string; saved?: TravelClaim }) {
             ))}
           </select>
         </Field>
-        <div className="form-grid">
-          <Field label="出発地">
-            <input
-              required
-              maxLength={200}
-              value={route.departure}
-              onChange={(e) => setRoute({ ...route, departure: e.target.value })}
-            />
-          </Field>
-          <Field label="到着地">
-            <input
-              required
-              maxLength={200}
-              value={route.arrival}
-              onChange={(e) => setRoute({ ...route, arrival: e.target.value })}
-            />
-          </Field>
-          <Field label="片道・往復">
-            <select
-              value={route.trip}
-              onChange={(e) => setRoute({ ...route, trip: e.target.value as TravelRoute['trip'] })}
-            >
-              <option value="ONE_WAY">片道</option>
-              <option value="ROUND_TRIP">往復</option>
-            </select>
-          </Field>
-          {(
-            [
-              ['busFare', 'バス代（片道・円）'],
-              ['trainFare', '電車代（片道・円）'],
-              ['parkingFee', '駐車場代（1日分・円）'],
-            ] as const
-          ).map(([key, label]) => (
-            <Field key={key} label={label}>
-              <input
-                type="number"
-                required
-                min={0}
-                max={1000000}
-                step={1}
-                value={Number.isNaN(route[key]) ? '' : route[key]}
-                onChange={(e) => setRoute({ ...route, [key]: e.target.valueAsNumber })}
-              />
-            </Field>
-          ))}
-        </div>
-        <p>往復は（バス代＋電車代）× 2 ＋ 駐車場代。利用しない項目は0円にしてください。</p>
-        <p aria-label="交通費合計">
-          <strong>
-            合計：{Number.isFinite(travelTotal(route)) ? yen(travelTotal(route)) : '—'}
-          </strong>
-        </p>
-        <Field label="よく使う経路の名前">
-          <input
-            maxLength={100}
-            placeholder="例：九工大からMID."
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <Button type="submit" value="template" variant="outline" disabled={busy || !name.trim()}>
-          この経路を保存
-        </Button>
-        <Notice text={message} />
         <div className="form-actions">
-          <Button type="submit" value="draft" variant="outline" disabled={busy}>
-            {saved?.status === 'SUBMITTED' ? '下書きに戻す' : '下書き保存'}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setRoute(emptyRoute());
+              setName('');
+              setSelectedRoute('');
+              setEditing(true);
+            }}
+          >
+            新しく追加する
           </Button>
-          <Button type="submit" value="submit" disabled={busy}>
-            交通費を申請
-          </Button>
+          {(saved || selectedRoute) && (
+            <Button type="button" variant="outline" onClick={() => setEditing(!editing)}>
+              {editing ? '経路の入力を閉じる' : '経路を編集'}
+            </Button>
+          )}
         </div>
+        {(saved || selectedRoute || editing) && (
+          <>
+            {editing ? (
+              <>
+                <div className="form-grid">
+                  <Field label="出発地">
+                    <input
+                      required
+                      maxLength={200}
+                      value={route.departure}
+                      onChange={(e) => setRoute({ ...route, departure: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="到着地">
+                    <input
+                      required
+                      maxLength={200}
+                      value={route.arrival}
+                      onChange={(e) => setRoute({ ...route, arrival: e.target.value })}
+                    />
+                  </Field>
+                  <Field label="片道・往復">
+                    <select
+                      value={route.trip}
+                      onChange={(e) =>
+                        setRoute({ ...route, trip: e.target.value as TravelRoute['trip'] })
+                      }
+                    >
+                      <option value="ONE_WAY">片道</option>
+                      <option value="ROUND_TRIP">往復</option>
+                    </select>
+                  </Field>
+                  {(
+                    [
+                      ['busFare', 'バス代（片道・円）'],
+                      ['trainFare', '電車代（片道・円）'],
+                      ['parkingFee', '駐車場代（1日分・円）'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <Field key={key} label={label}>
+                      <input
+                        type="number"
+                        required
+                        min={0}
+                        max={1000000}
+                        step={1}
+                        value={Number.isNaN(route[key]) ? '' : route[key]}
+                        onChange={(e) => setRoute({ ...route, [key]: e.target.valueAsNumber })}
+                      />
+                    </Field>
+                  ))}
+                </div>
+                <p>往復は（バス代＋電車代）× 2 ＋ 駐車場代。利用しない項目は0円にしてください。</p>
+                <p aria-label="交通費合計">
+                  <strong>
+                    合計：{Number.isFinite(travelTotal(route)) ? yen(travelTotal(route)) : '—'}
+                  </strong>
+                </p>
+                <Field label="よく使う経路の名前">
+                  <input
+                    maxLength={100}
+                    placeholder="例：九工大からMID."
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </Field>
+                <Button
+                  type="submit"
+                  value="template"
+                  variant="outline"
+                  disabled={busy || !name.trim()}
+                >
+                  この経路を保存
+                </Button>
+              </>
+            ) : (
+              <div className="travel-route-summary">
+                <strong>
+                  {route.departure} → {route.arrival}
+                </strong>
+                <span>
+                  {route.trip === 'ROUND_TRIP' ? '往復' : '片道'} · {yen(travelTotal(route))}
+                </span>
+              </div>
+            )}
+            <Notice text={message} />
+            <div className="form-actions">
+              <Button type="submit" value="draft" variant="outline" disabled={busy}>
+                {saved?.status === 'SUBMITTED' ? '下書きに戻す' : '下書き保存'}
+              </Button>
+              <Button type="submit" value="submit" disabled={busy}>
+                交通費を申請
+              </Button>
+            </div>
+          </>
+        )}
       </fieldset>
+      {saved?.status === 'APPROVED' && (
+        <p>
+          {saved.departure} → {saved.arrival} · {yen(travelTotal(saved))}
+          （承認済みのため変更できません）
+        </p>
+      )}
     </form>
   );
 }

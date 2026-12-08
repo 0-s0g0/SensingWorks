@@ -3149,6 +3149,25 @@ td .member-line {
 .travel-pending { background: #fff3cd; color: #745400; }
 .travel-rejected { background: #fbe6e6; color: #9c2929; }
 
+.travel-calendar-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:20px; }
+.travel-calendar-toolbar strong { font-size:18px; }
+.travel-calendar-help { margin:16px 0 8px; }
+.travel-calendar-legend { display:flex; gap:14px; flex-wrap:wrap; margin:12px 0 16px; font-size:12px; }
+.travel-calendar-legend span { display:inline-flex; align-items:center; gap:5px; }
+.travel-calendar-legend i { width:14px; height:14px; border:1px solid currentColor; border-radius:4px; }
+.travel-calendar { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:6px; }
+.travel-weekday { text-align:center; color:#6c7e78; font-size:12px; padding:6px 0; }
+.travel-day { min-width:0; min-height:74px; padding:8px; border:1px solid #dce7e3; border-radius:8px; background:#f9fbfa; color:#354b43; text-align:left; cursor:pointer; display:flex; flex-direction:column; gap:5px; }
+.travel-day span { font-size:11px; font-weight:600; }
+.travel-day:hover, .travel-day:focus-visible, .travel-day.selected { outline:2px solid #138777; outline-offset:1px; }
+.travel-status-draft { background:#fff2cd; color:#7b5d12; }
+.travel-status-submitted { background:#fff3cd; color:#745400; border-color:#c49b3b; }
+.travel-status-approved { background:#d6eee5; color:#17614e; }
+.travel-status-rejected { background:#fbe6e6; color:#9c2929; }
+.travel-selected-day { margin:24px 0; padding:20px; border:1px solid #dce7e3; border-radius:10px; background:#fbfdfc; }
+.travel-route-summary { display:flex; flex-wrap:wrap; gap:8px 20px; margin:16px 0; }
+@media (max-width:600px) { .travel-calendar { gap:3px; } .travel-day { min-height:58px; padding:5px 3px; } .travel-day span { font-size:9px; } .travel-selected-day { padding:14px; } }
+
 /* 報酬条件（rewards） */
 .reward-card { border:1px solid #dce7e3; border-radius:8px; padding:16px; margin:16px 0; background:#fff; }
 .reward-card-head { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
