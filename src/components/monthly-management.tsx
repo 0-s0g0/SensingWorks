@@ -123,7 +123,7 @@ export function MonthlyManagement() {
             <p>確認待ちの提出はありません。</p>
           )}
           <p className="help-text">
-            承認は「報酬条件」タブで行います。月をまたいでも、未承認の提出はここに残ります。
+            承認は「申請・レビュー」タブで行います。月をまたいでも、未承認の提出はここに残ります。
           </p>
         </section>
         <div className="settlement-filters">

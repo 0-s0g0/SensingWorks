@@ -2,7 +2,7 @@
 import { AccordionCard } from './ui/accordion-card';
 import { TravelPage } from './travel';
 import { MonthlyManagement } from './monthly-management';
-import { RewardsAdmin, RewardsPage } from './rewards';
+import { SubmissionsBoard, RewardsPage } from './rewards';
 import { correctionKinds, termsStartDate } from '@/lib/rewards';
 import { canManage } from '@/lib/domain';
 import { isParticipant } from '@/lib/domain';
@@ -832,7 +832,7 @@ function ProfilePage() {
 function AdminPage() {
   const { state, user, demo, act, busy } = useStore(),
     [selectedMission, setSelectedMission] = useState<string | null>(null),
-    [tab, setTab] = useState<'settlement' | 'rewards' | 'reviews' | 'accounts'>('settlement'),
+    [tab, setTab] = useState<'settlement' | 'reviews' | 'accounts'>('settlement'),
     [message, setMessage] = useState(''),
     [domains, setDomains] = useState(defaultAccess.allowedDomains.join('\n')),
     [emails, setEmails] = useState(''),
@@ -872,7 +872,6 @@ function AdminPage() {
         {(
           [
             ['settlement', '月末精算'],
-            ['rewards', '報酬条件'],
             ['reviews', '申請・レビュー'],
             ['accounts', 'アカウント設定'],
           ] as const
@@ -904,9 +903,8 @@ function AdminPage() {
             }}
           >
             {label}
-            {id === 'rewards' && submitted > 0 && <span className="tab-count">{submitted}</span>}
-            {id === 'reviews' && waiting.length > 0 && (
-              <span className="tab-count">{waiting.length}</span>
+            {id === 'reviews' && waiting.length + submitted > 0 && (
+              <span className="tab-count">{waiting.length + submitted}</span>
             )}
           </button>
         ))}
@@ -921,18 +919,11 @@ function AdminPage() {
       </div>
       <div
         role="tabpanel"
-        id="admin-panel-rewards"
-        aria-labelledby="admin-tab-rewards"
-        hidden={tab !== 'rewards'}
-      >
-        {tab === 'rewards' && <RewardsAdmin />}
-      </div>
-      <div
-        role="tabpanel"
         id="admin-panel-reviews"
         aria-labelledby="admin-tab-reviews"
         hidden={tab !== 'reviews'}
       >
+        {submitted > 0 && <SubmissionsBoard />}
         <AccordionCard title={`レビュー待ち ${waiting.length}件`}>
           <MissionTable items={waiting} onOpen={setSelectedMission} />
         </AccordionCard>

@@ -18,6 +18,8 @@ test('shows weekly submissions and lets ADMIN assign a score visible to its part
     { state, userId: admin.id },
   );
   await page.goto('/admin');
+  await expect(page.getByRole('tab', { name: '報酬条件' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /申請・レビュー/ })).toBeVisible();
   await page.getByRole('link', { name: '提出物', exact: true }).click();
   await expect(page.getByText('バージョン 3.1')).toBeVisible();
   await page.getByRole('button', { name: '2026-12-14 砂田 1件' }).click();
