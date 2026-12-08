@@ -7,6 +7,7 @@ import { format, jstDate } from '@/lib/time';
 import {
   initialSubmissions,
   submissionAuthors,
+  submissionAccountingMonth,
   submissionWeekEnd,
   type Submission,
 } from '@/lib/submissions';
@@ -108,8 +109,9 @@ export function SubmissionsPage() {
           火曜日から翌月曜日までを1週間として表示します。提出日はファイル名の日付です。Report・Research・Appendixを含みます。
         </p>
         <p>
-          TEAMの報告書ポイントは提出月の変動費に加算します。LEADERは定額です。発行済み明細へは訂正・再発行で反映します。
+          TEAMの報告書ポイントは週の開始日（火曜）の月に計上します。月をまたぐ週も同じ月にまとめます。LEADERは定額です。発行済み明細へは訂正・再発行で反映します。
         </p>
+        <p className="help-text">2026年9月以前や旧方式で作成済みの明細には、報告書ポイントは自動反映されません。</p>
         <p>ポイントは本人とADMIN・OWNERが確認できます。入力できるのはADMINです。</p>
         {user.role === 'ADMIN' && (
           <p>
@@ -123,6 +125,7 @@ export function SubmissionsPage() {
           <table aria-label="週ごとの提出数">
             <thead>
               <tr>
+                <th>計上月</th>
                 <th>報告日（月曜）</th>
                 {submissionAuthors.map((a) => (
                   <th key={a.number}>{a.name}</th>
@@ -131,8 +134,13 @@ export function SubmissionsPage() {
               </tr>
             </thead>
             <tbody>
-              {weeks.map((week) => (
+              {weeks.map((week, index) => (
                 <tr key={week}>
+                  {(index === 0 || submissionAccountingMonth(weeks[index - 1]) !== submissionAccountingMonth(week)) && (
+                    <th scope="rowgroup" rowSpan={weeks.filter((w) => submissionAccountingMonth(w) === submissionAccountingMonth(week)).length} className="submission-month">
+                      {submissionAccountingMonth(week).replace('-', '年')}月
+                    </th>
+                  )}
                   <th scope="row">
                     {week}
                     <small className="cell-note">

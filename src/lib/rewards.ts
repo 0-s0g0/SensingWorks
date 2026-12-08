@@ -1,7 +1,7 @@
 import type { State } from './domain';
 import { format } from './time';
 import { trialDescription, trialPointCents } from './trials';
-import { initialSubmissions } from './submissions';
+import { initialSubmissions, submissionAccountingMonth } from './submissions';
 
 /**
  * 報酬の決め方（新方式＝「報酬条件」方式）の共通定義です。
@@ -364,7 +364,7 @@ export function submissionLines(state: State, userId: string, month: string): St
     .filter((score) => score.userId === userId)
     .flatMap((score) => {
       const entry = entries.find((x) => x.id === score.id);
-      if (!entry || !entry.date.startsWith(`${month}-`)) return [];
+      if (!entry || submissionAccountingMonth(entry.date) !== month) return [];
       return [
         {
           kind: 'submission' as const,
@@ -375,7 +375,7 @@ export function submissionLines(state: State, userId: string, month: string): St
           termVersion: 0,
           points: score.points,
           countedMonth: month,
-          reason: '報告書の提出日で計上',
+          reason: '報告書の提出週の開始月で計上',
         },
       ];
     });

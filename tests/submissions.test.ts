@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { initialSubmissions, submissionWeekEnd } from '../src/lib/submissions';
+import { initialSubmissions, submissionWeekEnd, submissionAccountingMonth } from '../src/lib/submissions';
 import { createSeed } from '../src/lib/seed';
 import { transition } from '../src/lib/domain';
 import { submissionLines, linePoints } from '../src/lib/rewards';
@@ -10,9 +10,22 @@ it('groups Tuesday through Monday including month boundaries', () => {
   expect(submissionWeekEnd('2026-10-05')).toBe('2026-10-05');
   expect(submissionWeekEnd('2026-10-30')).toBe('2026-11-02');
   expect(submissionWeekEnd('2026-11-02')).toBe('2026-11-02');
+  expect(submissionAccountingMonth('2026-09-29')).toBe('2026-09');
+  expect(submissionAccountingMonth('2026-10-05')).toBe('2026-09');
+  expect(submissionAccountingMonth('2026-10-06')).toBe('2026-10');
+  expect(submissionAccountingMonth('2026-11-02')).toBe('2026-10');
   expect(initialSubmissions.filter((s) => submissionWeekEnd(s.date) === '2026-11-16')).toHaveLength(
     5,
   );
+});
+
+it('credits a TEAM submission in the start month of a cross-month week', () => {
+  const state = createSeed();
+  const team = state.users.find((u) => u.role === 'TEAM')!;
+  state.submissions.push({ id: 'cross-month', date: '2026-11-02', authorNumber: 3, kind: 'Report', title: '月またぎ' });
+  state.submissionScores.push({ id: 'cross-month', userId: team.id, points: 30, updatedBy: 'admin', updatedAt: '2026-11-03' });
+  expect(linePoints(submissionLines(state, team.id, '2026-10'))).toBe(30);
+  expect(submissionLines(state, team.id, '2026-11')).toEqual([]);
 });
 
 it('allows only ADMIN scoring and credits TEAM in the submission month without altering original data', () => {

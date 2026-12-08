@@ -68,3 +68,8 @@ export function submissionWeekEnd(date: string): string {
   const offset = (7 - (differenceInCalendarDays(d, jstDate('2026-09-28')) % 7)) % 7;
   return format(addDays(d, offset), 'yyyy-MM-dd');
 }
+
+/** 週の初日（火曜）の属する月にまとめる。 */
+export function submissionAccountingMonth(date: string): string {
+  return format(addDays(jstDate(submissionWeekEnd(date)), -6), 'yyyy-MM');
+}
