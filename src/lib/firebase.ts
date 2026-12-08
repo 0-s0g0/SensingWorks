@@ -79,6 +79,7 @@ export async function ensureProfile() {
 }
 const collections: (keyof State)[] = [
   'submissions',
+  'submissionVisibility',
   'users',
   'projects',
   'wbsItems',

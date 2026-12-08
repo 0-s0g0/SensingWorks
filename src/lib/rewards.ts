@@ -364,6 +364,7 @@ export function submissionLines(state: State, userId: string, month: string): St
     .filter((score) => score.userId === userId)
     .flatMap((score) => {
       const entry = entries.find((x) => x.id === score.id);
+      if ((state.submissionVisibility ?? []).some((x) => x.id === score.id && x.excluded)) return [];
       if (!entry || submissionAccountingMonth(entry.date) !== month) return [];
       return [
         {

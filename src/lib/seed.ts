@@ -172,6 +172,7 @@ export function initialProject(): State {
     ...structuredClone(petPocInitial),
     submissions: [],
     submissionScores: [],
+    submissionVisibility: [],
     trialRecords: [],
     paymentStatements: [],
     paymentRevisions: [],

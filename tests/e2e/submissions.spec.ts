@@ -23,8 +23,27 @@ test('shows weekly submissions and lets ADMIN assign a score visible to its part
   await page.getByLabel('1122-29実証yolo解析報告レジュメのポイント').fill('80');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('保存しました', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('table', { name: '週ごとの提出数' }).getByText('1件 · 80 pt'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: '報告書を追加' }).click();
+  await page.getByLabel('タイトル', { exact: true }).first().fill('追加の報告');
+  await page.getByRole('dialog').getByRole('button', { name: '追加', exact: true }).click();
+  await expect(
+    page.getByRole('table', { name: '週ごとの提出数' }).getByText('2件 · 80 pt（一部未採点）'),
+  ).toBeVisible();
+  const extra = page.locator('.submission-detail').filter({ hasText: '追加の報告' });
+  await extra.getByRole('button', { name: '集計から除外' }).click();
+  await expect(
+    page.getByRole('table', { name: '週ごとの提出数' }).getByText('1件 · 80 pt'),
+  ).toBeVisible();
+  await page.getByText('集計から除外した報告書（1件）').click();
+  await page.getByRole('button', { name: '集計に戻す' }).click();
+  await expect(
+    page.getByRole('table', { name: '週ごとの提出数' }).getByText('2件 · 80 pt（一部未採点）'),
+  ).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: '2026-12-14 砂田 1件' }).click();
+  await page.getByRole('button', { name: '2026-12-14 砂田 2件' }).click();
   await expect(page.getByLabel('1122-29実証yolo解析報告レジュメのポイント')).toHaveValue('80');
 });
 
@@ -34,9 +53,12 @@ for (const role of ['TEAM', 'LEADER'] as const) {
     const person = state.users.find((u) => u.id === 'demo-aoki')!;
     person.role = role;
     person.userNumber = 3;
-    await page.addInitScript(({ state, userId }) => {
-      localStorage.setItem('sensingworks-firebase-demo-v2', JSON.stringify({ state, userId }));
-    }, { state, userId: person.id });
+    await page.addInitScript(
+      ({ state, userId }) => {
+        localStorage.setItem('sensingworks-firebase-demo-v2', JSON.stringify({ state, userId }));
+      },
+      { state, userId: person.id },
+    );
     await page.goto('/');
     await expect(page).toHaveURL(/\/submissions\/?$/);
     await expect(page.getByRole('link', { name: 'ホーム', exact: true })).toHaveCount(0);

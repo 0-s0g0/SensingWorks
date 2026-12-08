@@ -64,6 +64,18 @@ beforeEach(async () => {
 afterAll(async () => {
   await env.cleanup();
 });
+it('only allows an ADMIN to exclude and restore a report without deleting source data', async () => {
+  await env.withSecurityRulesDisabled(async (c) => {
+    await setDoc(doc(c.firestore(), 'users', 'admin-visibility'), { name: '管理', role: 'ADMIN', active: true });
+  });
+  const data = { excluded: true, updatedBy: 'admin-visibility', updatedAt: new Date().toISOString() };
+  const target = doc(as('admin-visibility'), 'submissionVisibility', 'image-1');
+  await assertFails(setDoc(doc(as('demo-aoki'), 'submissionVisibility', 'image-1'), data));
+  await assertSucceeds(setDoc(target, data));
+  await assertFails(updateDoc(doc(as('demo-aoki'), 'submissionVisibility', 'image-1'), { excluded: false }));
+  await assertFails(deleteDoc(target));
+  await assertSucceeds(updateDoc(target, { excluded: false, updatedAt: new Date().toISOString() }));
+});
 it('restricts submission scoring to ADMIN and scores to the relevant member', async () => {
   const actor = { id: 'admin-score', name: '管理', role: 'ADMIN' as const, active: true };
   await env.withSecurityRulesDisabled(async (c) => {

@@ -172,6 +172,7 @@ export type ActivityLog = { id: string; userId: string; action: string; createdA
 export type State = {
   submissions: Submission[];
   submissionScores: SubmissionScore[];
+  submissionVisibility: { id: string; excluded: boolean; updatedBy: string; updatedAt: string }[];
   trialRecords: TrialRecord[];
   users: Profile[];
   projects: Project[];
@@ -202,6 +203,7 @@ export type Action = {
   type:
     | 'submissionAdd'
     | 'submissionScore'
+    | 'submissionVisibility'
     | 'trialSave'
     | 'trialDelete'
     | 'schedule'
@@ -265,6 +267,7 @@ export const inWeek = (date: string | null, week = weekOf()) =>
 export const emptyState = (): State => ({
   submissions: [],
   submissionScores: [],
+  submissionVisibility: [],
   trialRecords: [],
   users: [],
   projects: [],
@@ -395,6 +398,16 @@ export function transition(state: State, action: Action, actor: Profile): State 
       )
         throw Error('提出日・担当者・種類・タイトルを確認してください。');
       s.submissions.push({ id: uid(), date, authorNumber, kind, title });
+      break;
+    }
+    case 'submissionVisibility': {
+      if (actor.role !== 'ADMIN') throw Error('提出物の除外はADMINが操作できます。');
+      const id = String(p.id ?? '');
+      const prior = s.submissionVisibility.find((x) => x.id === id);
+      if (![...initialSubmissions, ...s.submissions].some((x) => x.id === id) || typeof p.excluded !== 'boolean')
+        throw Error('提出物を確認してください。');
+      if (prior && prior.updatedBy !== actor.id) throw Error('他の管理者が設定した除外は変更できません。');
+      s.submissionVisibility = [...s.submissionVisibility.filter((x) => x.id !== id), { id, excluded: p.excluded, updatedBy: actor.id, updatedAt: now }];
       break;
     }
     case 'submissionScore': {
@@ -1478,6 +1491,7 @@ export function transition(state: State, action: Action, actor: Profile): State 
     action: {
       submissionAdd: '提出物を登録',
       submissionScore: '提出物のポイントを保存',
+      submissionVisibility: '提出物の集計対象を変更',
       trialSave: '実証記録を保存',
       trialDelete: '実証記録を削除',
       schedule: '開始日を更新',

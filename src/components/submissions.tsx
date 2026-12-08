@@ -12,7 +12,7 @@ import {
   type Submission,
 } from '@/lib/submissions';
 import { Button } from './ui/button';
-import { Field, Notice, PageHeading } from './ui/primitives';
+import { Field, Notice, PageHeading, Modal } from './ui/primitives';
 
 function Score({ item }: { item: Submission }) {
   const { state, user, act, busy } = useStore();
@@ -71,13 +71,164 @@ function Score({ item }: { item: Submission }) {
   );
 }
 
+function SubmissionDetails({
+  week,
+  author,
+  items,
+  close,
+}: {
+  week: string;
+  author: number;
+  items: Submission[];
+  close: () => void;
+}) {
+  const { state, user, act, busy } = useStore();
+  const [adding, setAdding] = useState(false);
+  const [date, setDate] = useState(week);
+  const [kind, setKind] = useState('Report');
+  const [title, setTitle] = useState('');
+  const [message, setMessage] = useState('');
+  const active = items.filter(
+    (item) => !state.submissionVisibility.some((x) => x.id === item.id && x.excluded),
+  );
+  const excluded = items.filter((item) =>
+    state.submissionVisibility.some((x) => x.id === item.id && x.excluded),
+  );
+  const name = submissionAuthors.find((a) => a.number === author)?.name ?? '';
+  const toggle = (item: Submission, exclude: boolean) => {
+    setMessage('');
+    void act({ type: 'submissionVisibility', payload: { id: item.id, excluded: exclude } }).catch(
+      (e) => setMessage(e.message),
+    );
+  };
+  return (
+    <Modal title={`${week}の週 · ${name}`} close={close}>
+      <p>{active.length}件。ポイントは報告書ごとに入力します。</p>
+      {active.length === 0 && <p>この週の提出物はありません。</p>}
+      {active.map((item) => (
+        <div className="travel-detail-row submission-detail" key={item.id}>
+          <div>
+            <strong>
+              {item.date} · {item.kind}
+            </strong>
+            <p>{item.title}</p>
+          </div>
+          <Score item={item} />
+          {user.role === 'ADMIN' && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => toggle(item, true)}
+            >
+              集計から除外
+            </Button>
+          )}
+        </div>
+      ))}
+      {user.role === 'ADMIN' && (
+        <>
+          <Button type="button" variant="outline" onClick={() => setAdding(!adding)}>
+            {adding ? '追加を閉じる' : '報告書を追加'}
+          </Button>
+          {adding && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setMessage('');
+                if (submissionWeekEnd(date) !== week) {
+                  setMessage('この週の提出日を選んでください。');
+                  return;
+                }
+                void act({
+                  type: 'submissionAdd',
+                  payload: { date, authorNumber: author, kind, title },
+                })
+                  .then(() => {
+                    setTitle('');
+                    setAdding(false);
+                    setMessage('報告書を追加しました。');
+                  })
+                  .catch((e) => setMessage(e.message));
+              }}
+            >
+              <div className="form-grid">
+                <Field label="提出日">
+                  <input
+                    type="date"
+                    required
+                    value={date}
+                    min={format(addDays(jstDate(week), -6), 'yyyy-MM-dd')}
+                    max={week}
+                    onChange={(e) => setDate(e.target.value)}
+                  />
+                </Field>
+                <Field label="種類">
+                  <select value={kind} onChange={(e) => setKind(e.target.value)}>
+                    <option>Report</option>
+                    <option>Research</option>
+                    <option>Appendix</option>
+                  </select>
+                </Field>
+                <Field label="タイトル">
+                  <input
+                    required
+                    maxLength={500}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                </Field>
+              </div>
+              <Button type="submit" disabled={busy}>
+                追加
+              </Button>
+            </form>
+          )}
+          {excluded.length > 0 && (
+            <details>
+              <summary>集計から除外した報告書（{excluded.length}件）</summary>
+              <p>元の提出データは削除していません。戻すとポイントも再び計上されます。</p>
+              {excluded.map((item) => {
+                const record = state.submissionVisibility.find((x) => x.id === item.id);
+                return (
+                  <div className="travel-detail-row submission-detail" key={item.id}>
+                    <span>
+                      {item.date} · {item.title}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy || record?.updatedBy !== user.id}
+                      onClick={() => toggle(item, false)}
+                    >
+                      集計に戻す
+                    </Button>
+                  </div>
+                );
+              })}
+            </details>
+          )}
+          <Notice text={message} />
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export function SubmissionsPage() {
   const { state, user, act, busy } = useStore();
   const management = canManage(user);
-  const matches = state.users.filter((u) => u.role !== 'ADMIN' && u.userNumber != null && u.userNumber === user.userNumber);
-  const visibleAuthors = management ? submissionAuthors : submissionAuthors.filter((a) => a.number === user.userNumber && matches.length === 1);
-  const entries = [...initialSubmissions, ...state.submissions].filter((item) =>
+  const matches = state.users.filter(
+    (u) => u.role !== 'ADMIN' && u.userNumber != null && u.userNumber === user.userNumber,
+  );
+  const visibleAuthors = management
+    ? submissionAuthors
+    : submissionAuthors.filter((a) => a.number === user.userNumber && matches.length === 1);
+  const allEntries = [...initialSubmissions, ...state.submissions].filter((item) =>
     visibleAuthors.some((a) => a.number === item.authorNumber),
+  );
+  const entries = allEntries.filter(
+    (item) => !state.submissionVisibility.some((x) => x.id === item.id && x.excluded),
   );
   const [selected, setSelected] = useState<{ week: string; author: number } | null>(null);
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
@@ -98,7 +249,7 @@ export function SubmissionsPage() {
   )
     weeks.push(day);
   const selection = selected
-    ? entries.filter(
+    ? allEntries.filter(
         (x) => submissionWeekEnd(x.date) === selected.week && x.authorNumber === selected.author,
       )
     : [];
@@ -116,7 +267,9 @@ export function SubmissionsPage() {
         <p>
           TEAMの報告書ポイントは週の開始日（火曜）の月に計上します。月をまたぐ週も同じ月にまとめます。LEADERは定額です。発行済み明細へは訂正・再発行で反映します。
         </p>
-        <p className="help-text">2026年9月以前や旧方式で作成済みの明細には、報告書ポイントは自動反映されません。</p>
+        <p className="help-text">
+          2026年9月以前や旧方式で作成済みの明細には、報告書ポイントは自動反映されません。
+        </p>
         <p>ポイントは本人とADMIN・OWNERが確認できます。入力できるのはADMINです。</p>
         {user.role === 'ADMIN' && (
           <p>
@@ -126,9 +279,19 @@ export function SubmissionsPage() {
         <p className="help-text">
           初期表示は共有された画像から読み取った一覧です。画像以外のファイルは自動で追加されません。
         </p>
-        {!management && visibleAuthors.length === 0 && <p>本人のユーザー番号を確認できません。管理者に確認してください。</p>}
+        {!management && visibleAuthors.length === 0 && (
+          <p>本人のユーザー番号を確認できません。管理者に確認してください。</p>
+        )}
         <div className="table-wrap">
-          <table aria-label="週ごとの提出数">
+          <table aria-label="週ごとの提出数" className="submissions-table">
+            <colgroup>
+              <col className="submission-narrow" />
+              <col className="submission-narrow" />
+              {visibleAuthors.map((a) => (
+                <col key={a.number} />
+              ))}
+              <col className="submission-narrow" />
+            </colgroup>
             <thead>
               <tr>
                 <th>計上月</th>
@@ -142,35 +305,47 @@ export function SubmissionsPage() {
             <tbody>
               {weeks.map((week, index) => (
                 <tr key={week}>
-                  {(index === 0 || submissionAccountingMonth(weeks[index - 1]) !== submissionAccountingMonth(week)) && (
-                    <th scope="rowgroup" rowSpan={weeks.filter((w) => submissionAccountingMonth(w) === submissionAccountingMonth(week)).length} className="submission-month">
-                      {submissionAccountingMonth(week).replace('-', '年')}月
+                  {(index === 0 ||
+                    submissionAccountingMonth(weeks[index - 1]) !==
+                      submissionAccountingMonth(week)) && (
+                    <th
+                      scope="rowgroup"
+                      rowSpan={
+                        weeks.filter(
+                          (w) => submissionAccountingMonth(w) === submissionAccountingMonth(week),
+                        ).length
+                      }
+                      className="submission-month"
+                    >
+                      {Number(submissionAccountingMonth(week).slice(5))}月
                     </th>
                   )}
                   <th scope="row">
-                    {week}
+                    {format(jstDate(week), 'M/d')}
                     <small className="cell-note">
                       {format(addDays(jstDate(week), -6), 'M/d')}〜{format(jstDate(week), 'M/d')}
                     </small>
                   </th>
                   {visibleAuthors.map((a) => {
-                    const count = entries.filter(
+                    const items = entries.filter(
                       (x) => x.authorNumber === a.number && submissionWeekEnd(x.date) === week,
-                    ).length;
+                    );
+                    const count = items.length;
+                    const scores = items
+                      .map((x) => state.submissionScores.find((s) => s.id === x.id))
+                      .filter((x) => x !== undefined);
+                    const points = scores.reduce((sum, x) => sum + x.points, 0);
                     return (
                       <td key={a.number}>
-                        {count ? (
-                          <button
-                            type="button"
-                            className="member-detail-button"
-                            aria-label={`${week} ${a.name} ${count}件`}
-                            onClick={() => setSelected({ week, author: a.number })}
-                          >
-                            {count}件
-                          </button>
-                        ) : (
-                          '0'
-                        )}
+                        <button
+                          type="button"
+                          className="member-detail-button"
+                          aria-label={`${week} ${a.name} ${count}件`}
+                          onClick={() => setSelected({ week, author: a.number })}
+                        >
+                          {count}件 · {scores.length ? `${points} pt` : count ? '未採点' : '—'}
+                          {scores.length < count && scores.length > 0 ? '（一部未採点）' : ''}
+                        </button>
                       </td>
                     );
                   })}
@@ -182,27 +357,13 @@ export function SubmissionsPage() {
         </div>
       </section>
       {selected && visibleAuthors.some((a) => a.number === selected.author) && (
-        <section className="panel detail-section">
-          <h2>
-            {selected.week}の週 ·{' '}
-            {submissionAuthors.find((a) => a.number === selected.author)?.name} · {selection.length}
-            件
-          </h2>
-          <Button type="button" variant="outline" onClick={() => setSelected(null)}>
-            閉じる
-          </Button>
-          {selection.map((item) => (
-            <div className="travel-detail-row" key={item.id}>
-              <div>
-                <strong>
-                  {item.date} · {item.kind}
-                </strong>
-                <p>{item.title}</p>
-              </div>
-              <Score item={item} />
-            </div>
-          ))}
-        </section>
+        <SubmissionDetails
+          key={`${selected.week}_${selected.author}`}
+          week={selected.week}
+          author={selected.author}
+          items={selection}
+          close={() => setSelected(null)}
+        />
       )}
       {user.role === 'ADMIN' && (
         <section className="panel detail-section">
