@@ -22,7 +22,6 @@ import {
   FolderTree,
   FileText,
   CalendarDays,
-  Trophy,
   Coins,
   Settings2,
   Menu,
@@ -69,7 +68,6 @@ const nav = [
   { href: '/availability', name: 'MID.予定', icon: CalendarDays },
   { href: '/travel', name: '交通費', icon: FileText },
   { href: '/rewards', name: '報酬', icon: Coins },
-  { href: '/profile', name: 'マイ実績', icon: Trophy },
 ];
 export function Workspace() {
   return (
@@ -143,7 +141,6 @@ function Shell() {
   else if (path === '/trials' && canManage(user)) content = <TrialRecords />;
   else if (path === '/travel') content = <TravelPage key={user.id} />;
   else if (path === '/rewards') content = <RewardsPage />;
-  else if (path === '/profile') content = <ProfilePage />;
   else if (path === '/admin' && canManage(user)) content = <AdminPage />;
   else
     content = (

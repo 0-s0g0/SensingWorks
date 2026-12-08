@@ -73,7 +73,12 @@ function Score({ item }: { item: Submission }) {
 
 export function SubmissionsPage() {
   const { state, user, act, busy } = useStore();
-  const entries = [...initialSubmissions, ...state.submissions];
+  const management = canManage(user);
+  const matches = state.users.filter((u) => u.role !== 'ADMIN' && u.userNumber != null && u.userNumber === user.userNumber);
+  const visibleAuthors = management ? submissionAuthors : submissionAuthors.filter((a) => a.number === user.userNumber && matches.length === 1);
+  const entries = [...initialSubmissions, ...state.submissions].filter((item) =>
+    visibleAuthors.some((a) => a.number === item.authorNumber),
+  );
   const [selected, setSelected] = useState<{ week: string; author: number } | null>(null);
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [author, setAuthor] = useState(1);
@@ -121,13 +126,14 @@ export function SubmissionsPage() {
         <p className="help-text">
           初期表示は共有された画像から読み取った一覧です。画像以外のファイルは自動で追加されません。
         </p>
+        {!management && visibleAuthors.length === 0 && <p>本人のユーザー番号を確認できません。管理者に確認してください。</p>}
         <div className="table-wrap">
           <table aria-label="週ごとの提出数">
             <thead>
               <tr>
                 <th>計上月</th>
                 <th>報告日（月曜）</th>
-                {submissionAuthors.map((a) => (
+                {visibleAuthors.map((a) => (
                   <th key={a.number}>{a.name}</th>
                 ))}
                 <th>合計</th>
@@ -147,7 +153,7 @@ export function SubmissionsPage() {
                       {format(addDays(jstDate(week), -6), 'M/d')}〜{format(jstDate(week), 'M/d')}
                     </small>
                   </th>
-                  {submissionAuthors.map((a) => {
+                  {visibleAuthors.map((a) => {
                     const count = entries.filter(
                       (x) => x.authorNumber === a.number && submissionWeekEnd(x.date) === week,
                     ).length;
@@ -175,7 +181,7 @@ export function SubmissionsPage() {
           </table>
         </div>
       </section>
-      {selected && (
+      {selected && visibleAuthors.some((a) => a.number === selected.author) && (
         <section className="panel detail-section">
           <h2>
             {selected.week}の週 ·{' '}

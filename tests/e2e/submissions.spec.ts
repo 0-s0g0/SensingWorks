@@ -27,3 +27,23 @@ test('shows weekly submissions and lets ADMIN assign a score visible to its part
   await page.getByRole('button', { name: '2026-12-14 砂田 1件' }).click();
   await expect(page.getByLabel('1122-29実証yolo解析報告レジュメのポイント')).toHaveValue('80');
 });
+
+for (const role of ['TEAM', 'LEADER'] as const) {
+  test(`${role} sees only their own submissions and no profile link`, async ({ page }) => {
+    const state = createSeed();
+    const person = state.users.find((u) => u.id === 'demo-aoki')!;
+    person.role = role;
+    person.userNumber = 3;
+    await page.addInitScript(({ state, userId }) => {
+      localStorage.setItem('sensingworks-firebase-demo-v2', JSON.stringify({ state, userId }));
+    }, { state, userId: person.id });
+    await page.goto('/submissions');
+    const table = page.getByRole('table', { name: '週ごとの提出数' });
+    await expect(table.getByRole('columnheader', { name: '砂田' })).toBeVisible();
+    await expect(table.getByRole('columnheader', { name: '濵小路' })).toHaveCount(0);
+    await expect(table.getByRole('columnheader', { name: '養父' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'マイ実績' })).toHaveCount(0);
+    await page.getByRole('button', { name: '2026-12-14 砂田 1件' }).click();
+    await expect(page.getByText('1122-29実証yolo解析報告レジュメ')).toBeVisible();
+  });
+}
