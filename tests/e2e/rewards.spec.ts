@@ -4,6 +4,25 @@ const owner = '高橋 直樹 / Owner',
 const switchTo = async (page: import('@playwright/test').Page, label: string) =>
   page.getByLabel('デモユーザー切替').selectOption({ label });
 
+test('ポイント非表示でも本人は作業条件を確認でき管理者にはポイントが見える', async ({ page }) => {
+  await page.goto('/rewards');
+  await switchTo(page, owner);
+  await page.getByLabel('工程（中工程）').selectOption('mission-2-3');
+  await page.getByRole('combobox', { name: /担当者/ }).selectOption({ label: '青木 海斗' });
+  await page.getByLabel('業務内容').fill('対象作業');
+  await page.getByLabel('提出物・成果物').fill('成果物');
+  await page.getByLabel(/^達成条件/).fill('完了条件');
+  await page.getByLabel(/^ポイント数/).fill('150');
+  await page.getByLabel('提出期限').fill('2026-12-20');
+  await page.getByRole('button', { name: '下書きとして作成' }).click();
+  await page.getByRole('button', { name: '担当者に提示する' }).click();
+  await expect(page.locator('main')).toContainText('150pt');
+  await switchTo(page, team);
+  await expect(page.locator('main')).toContainText('対象作業');
+  await expect(page.locator('main')).not.toContainText('150pt');
+  await expect(page.getByRole('button', { name: '内容を確認しました' })).toBeVisible();
+});
+
 test('報酬条件の作成→提示→本人確認→着手→成果提出→承認でポイントが確定する（デモモード）', async ({
   page,
 }) => {

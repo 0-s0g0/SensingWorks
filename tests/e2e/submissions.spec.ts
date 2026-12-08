@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { createSeed } from '../../src/lib/seed';
+import { initialSubmissions } from '../../src/lib/submissions';
 
 test('shows weekly submissions and lets ADMIN assign a score visible to its participant', async ({
   page,
@@ -53,6 +54,14 @@ for (const role of ['TEAM', 'LEADER'] as const) {
     const person = state.users.find((u) => u.id === 'demo-aoki')!;
     person.role = role;
     person.userNumber = 3;
+    const report = initialSubmissions.find((s) => s.date === '2026-12-08' && s.authorNumber === 3)!;
+    state.submissionScores.push({
+      id: report.id,
+      userId: person.id,
+      points: 80,
+      updatedBy: 'admin-test',
+      updatedAt: new Date().toISOString(),
+    });
     await page.addInitScript(
       ({ state, userId }) => {
         localStorage.setItem('sensingworks-firebase-demo-v2', JSON.stringify({ state, userId }));
@@ -69,5 +78,7 @@ for (const role of ['TEAM', 'LEADER'] as const) {
     await expect(page.getByRole('link', { name: 'マイ実績' })).toHaveCount(0);
     await page.getByRole('button', { name: '2026-12-14 砂田 1件' }).click();
     await expect(page.getByText('1122-29実証yolo解析報告レジュメ')).toBeVisible();
+    await expect(page.getByRole('dialog')).not.toContainText('80 pt');
+    await expect(table).not.toContainText('80 pt');
   });
 }

@@ -68,7 +68,7 @@ function contentAt(term: RewardTerm, version: number): TermContent | null {
 }
 
 function TermBody({ c, label }: { c: TermTerms & Partial<TermContent>; label?: string }) {
-  const { state } = useStore();
+  const { state, user } = useStore();
   return (
     <dl className="term-grid">
       {label && <h4>{label}</h4>}
@@ -80,10 +80,14 @@ function TermBody({ c, label }: { c: TermTerms & Partial<TermContent>; label?: s
       <dd>{c.deliverableCount ? `${c.deliverableCount}件` : '指定なし'}</dd>
       <dt>達成条件</dt>
       <dd className="prewrap">{c.criteria}</dd>
-      <dt>ポイント</dt>
-      <dd>
-        <strong>{c.points}pt</strong>（{(c.points * pointYen).toLocaleString('ja-JP')}円・税込）
-      </dd>
+      {canManage(user) && (
+        <>
+          <dt>ポイント</dt>
+          <dd>
+            <strong>{c.points}pt</strong>（{(c.points * pointYen).toLocaleString('ja-JP')}円・税込）
+          </dd>
+        </>
+      )}
       <dt>提出期限</dt>
       <dd>{c.deadline}</dd>
       {c.presentedBy && (
@@ -463,7 +467,7 @@ function TermCard({ term, view }: { term: RewardTerm; view: 'member' | 'manage' 
           </h3>
           <p className="muted">
             担当：{nameOf(state, term.userId)}
-            {shown && ` · ${shown.points}pt · 期限 ${shown.deadline}`}
+            {shown && ` · ${canManage(user) ? `${shown.points}pt · ` : ''}期限 ${shown.deadline}`}
           </p>
         </div>
         <StatusPill status={status} />
@@ -547,7 +551,7 @@ function TermCard({ term, view }: { term: RewardTerm; view: 'member' | 'manage' 
           ))}
         </details>
       )}
-      {ledger && (
+      {ledger && canManage(user) && (
         <p className="reward-confirmed">
           確定：<strong>{ledger.points}pt</strong>（{ledger.points * pointYen}円）· 承認{' '}
           {nameOf(state, ledger.approvedBy)} {when(ledger.approvedAt)} · 計上月{' '}
@@ -660,9 +664,9 @@ function MyTerms() {
   return (
     <AccordionCard title="自分の報酬条件" collapsible={false}>
       <p className="help-text">
-        着手の前に、管理者が提示した条件（業務内容・成果物・達成条件・ポイント・期限）を確認してください。成果を提出し、管理者が条件と照合して承認すると、事前に決めたポイントがそのまま確定します。1ポイント＝
-        {pointYen}
-        円（税込）です。週報の提出や報告会の出欠だけで、報酬が自動的に増減することはありません。
+        着手の前に、管理者が提示した業務内容・成果物・達成条件・期限を確認してください。
+        {!canManage(user) && 'ポイントはこの画面に表示されません。'}
+        週報の提出や報告会の出欠だけで、報酬が自動的に増減することはありません。
       </p>
       {sorted.length ? (
         sorted.map((t) => <TermCard key={t.id} term={t} view="member" />)
@@ -1053,7 +1057,7 @@ export function MissionRewardTerms({ missionId }: { missionId: string }): ReactN
           return (
             <p key={t.id}>
               {nameOf(state, t.userId)} · <StatusPill status={rewardStatus(state, t)} />
-              {shown && ` · ${shown.points}pt · 期限 ${shown.deadline}`}
+              {shown && ` · ${canManage(user) ? `${shown.points}pt · ` : ''}期限 ${shown.deadline}`}
             </p>
           );
         })

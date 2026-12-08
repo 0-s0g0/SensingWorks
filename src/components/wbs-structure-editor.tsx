@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useStore } from '@/lib/store';
-import { uid, type WbsItem } from '@/lib/domain';
+import { uid, canManage, type WbsItem } from '@/lib/domain';
 import { Button } from './ui/button';
 import { Field, Notice } from './ui/primitives';
 
@@ -14,7 +14,7 @@ export function WbsStructureEditor({
   level?: 1 | 2;
   close: () => void;
 }) {
-  const { state, act, busy } = useStore();
+  const { state, user, act, busy } = useStore();
   const [message, setMessage] = useState('');
   const [deleting, setDeleting] = useState(false);
   const parents = state.wbsItems
@@ -46,7 +46,9 @@ export function WbsStructureEditor({
                 parentId: item?.parentId ?? form.get('parentId'),
                 title: form.get('title'),
                 description: form.get('description'),
-                pointValue: Number(form.get('pointValue')),
+                pointValue: canManage(user)
+                  ? Number(form.get('pointValue'))
+                  : (item?.pointValue ?? 50),
                 deadline: form.get('deadline'),
                 startDate: form.get('startDate'),
               },
@@ -85,7 +87,7 @@ export function WbsStructureEditor({
             rows={3}
           />
         </Field>
-        {level === 2 && (
+        {level === 2 && canManage(user) && (
           <Field label="総ポイント">
             <input
               name="pointValue"
@@ -106,9 +108,11 @@ export function WbsStructureEditor({
             <input name="deadline" type="date" defaultValue={item?.deadline ?? ''} />
           </Field>
         </div>
-        <p className="help-text">
-          ここで設定する総ポイントは工程の目安です。報酬の条件（担当者・ポイント・達成条件）は「報酬」画面で別に提示し、工程を編集しても提示済みの条件・確定済みのポイントは変わりません。
-        </p>
+        {canManage(user) && (
+          <p className="help-text">
+            ここで設定する総ポイントは工程の目安です。報酬の条件（担当者・ポイント・達成条件）は「報酬」画面で別に提示し、工程を編集しても提示済みの条件・確定済みのポイントは変わりません。
+          </p>
+        )}
         <Button type="submit" disabled={busy || (!item && level > 1 && !parents.length)}>
           保存
         </Button>

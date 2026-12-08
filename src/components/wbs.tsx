@@ -99,19 +99,21 @@ export function WbsPage() {
         description="工程の構造・担当・進捗を共有し、終了報告と承認までをここで進めます。"
         action={
           <div className="panel-actions">
-            <Button
-              variant="outline"
-              disabled={!state.wbsItems.length}
-              onClick={() =>
-                downloadCsv(
-                  `SensingWorks-WBS-${format(new Date(), 'yyyy-MM-dd')}.csv`,
-                  wbsCsv(state),
-                )
-              }
-            >
-              <Download size={16} />
-              全WBSをCSV出力
-            </Button>
+            {canManage(user) && (
+              <Button
+                variant="outline"
+                disabled={!state.wbsItems.length}
+                onClick={() =>
+                  downloadCsv(
+                    `SensingWorks-WBS-${format(new Date(), 'yyyy-MM-dd')}.csv`,
+                    wbsCsv(state),
+                  )
+                }
+              >
+                <Download size={16} />
+                全WBSをCSV出力
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setPhaseEdit('new')}>
               <Plus size={16} />
               大工程を追加
@@ -176,20 +178,22 @@ export function WbsPage() {
               </option>
             ))}
           </select>
-          <select
-            aria-label="ポイント"
-            value={filters.points}
-            onChange={(e) => change('points', e.target.value)}
-          >
-            <option value="">すべてのポイント</option>
-            {[...new Set(missions.map((m) => m.pointValue))]
-              .sort((a, b) => a - b)
-              .map((v) => (
-                <option key={v} value={v}>
-                  {v}pt
-                </option>
-              ))}
-          </select>
+          {canManage(user) && (
+            <select
+              aria-label="ポイント"
+              value={filters.points}
+              onChange={(e) => change('points', e.target.value)}
+            >
+              <option value="">すべてのポイント</option>
+              {[...new Set(missions.map((m) => m.pointValue))]
+                .sort((a, b) => a - b)
+                .map((v) => (
+                  <option key={v} value={v}>
+                    {v}pt
+                  </option>
+                ))}
+            </select>
+          )}
           <select
             aria-label="担当者"
             value={filters.assignee}
@@ -235,7 +239,7 @@ export function WbsPage() {
             {['WBS', '工程名', 'ポイント', 'ステータス', '担当', '前提', '開始日 / 期限'].map(
               (c) => (
                 <div role="columnheader" key={c}>
-                  {c}
+                  {c === 'ポイント' && !canManage(user) ? '' : c}
                 </div>
               ),
             )}
@@ -295,7 +299,9 @@ export function WbsPage() {
                             <button onClick={() => open(m.id)}>{m.title}</button>
                           </div>
                           <div role="cell">
-                            <strong className="point-value">{m.pointValue}pt</strong>
+                            {canManage(user) && (
+                              <strong className="point-value">{m.pointValue}pt</strong>
+                            )}
                           </div>
                           <div role="cell" className="wbs-status">
                             {status === 'LOCKED' && <LockKeyhole size={14} aria-label="ロック" />}

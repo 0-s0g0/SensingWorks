@@ -521,7 +521,7 @@ function ReportsPage() {
           )}
         </section>
         <aside className="panel detail-section">
-          <WeeklyAward key={`${week}-${person}`} week={week} person={person} />
+          {canManage(user) && <WeeklyAward key={`${week}-${person}`} week={week} person={person} />}
           <h2>今週の記録</h2>
           <h3>完了した担当ミッション</h3>
           {done.length ? (

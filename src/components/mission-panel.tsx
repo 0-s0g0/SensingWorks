@@ -77,7 +77,7 @@ export function MissionPanel({ id, close }: { id: string; close: () => void }) {
         m && (
           <>
             <div className="mission-summary">
-              <strong className="point-value">{m.pointValue}pt</strong>
+              {canManage(user) && <strong className="point-value">{m.pointValue}pt</strong>}
               <Badge status={effectiveStatus(m, state.wbsItems)} />
               <span>
                 開始日 {m.startDate || '未設定'} · 期限 {m.deadline}
@@ -184,17 +184,19 @@ export function MissionPanel({ id, close }: { id: string; close: () => void }) {
               )}
             </section>
             <MissionRewardTerms missionId={m.id} />
-            {m.status === 'COMPLETED' && Object.keys(m.finalPoints).length > 0 && (
-              <section className="detail-section">
-                <h3>確定ポイント（旧方式）</h3>
-                {m.assigneeIds.map((id) => (
-                  <p key={id}>
-                    {state.users.find((u) => u.id === id)?.name}{' '}
-                    <strong>{m.finalPoints[id]}pt</strong>
-                  </p>
-                ))}
-              </section>
-            )}
+            {canManage(user) &&
+              m.status === 'COMPLETED' &&
+              Object.keys(m.finalPoints).length > 0 && (
+                <section className="detail-section">
+                  <h3>確定ポイント（旧方式）</h3>
+                  {m.assigneeIds.map((id) => (
+                    <p key={id}>
+                      {state.users.find((u) => u.id === id)?.name}{' '}
+                      <strong>{m.finalPoints[id]}pt</strong>
+                    </p>
+                  ))}
+                </section>
+              )}
             {canManage(user) && reward && (
               <section className="private-panel">
                 <h3>Owner専用・内部報酬</h3>

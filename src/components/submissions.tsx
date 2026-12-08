@@ -31,9 +31,7 @@ function Score({ item }: { item: Submission }) {
     setPoints(score ? String(score.points) : '');
   }, [item.id, score?.points]);
   if (user.role !== 'ADMIN')
-    return canManage(user) || person?.id === user.id ? (
-      <span>{score ? `${score.points} pt` : '未採点'}</span>
-    ) : null;
+    return canManage(user) ? <span>{score ? `${score.points} pt` : '未採点'}</span> : null;
   return (
     <div className="submission-score">
       <label>
@@ -103,7 +101,9 @@ function SubmissionDetails({
   };
   return (
     <Modal title={`${week}の週 · ${name}`} close={close}>
-      <p>{active.length}件。ポイントは報告書ごとに入力します。</p>
+      <p>
+        {active.length}件。{canManage(user) && 'ポイントは報告書ごとに入力します。'}
+      </p>
       {active.length === 0 && <p>この週の提出物はありません。</p>}
       {active.map((item) => (
         <div className="travel-detail-row submission-detail" key={item.id}>
@@ -258,19 +258,27 @@ export function SubmissionsPage() {
       <PageHeading
         eyebrow="SUBMISSIONS"
         title="提出物"
-        description="週ごとの提出数を押すと、提出物とポイントを確認できます。"
+        description={
+          management
+            ? '週ごとの提出数を押すと、提出物とポイントを確認できます。'
+            : '週ごとの提出数を押すと、提出物を確認できます。'
+        }
       />
       <section className="panel detail-section">
         <p>
           火曜日から翌月曜日までを1週間として表示します。提出日はファイル名の日付です。Report・Research・Appendixを含みます。
         </p>
-        <p>
-          TEAMの報告書ポイントは週の開始日（火曜）の月に計上します。月をまたぐ週も同じ月にまとめます。LEADERは定額です。発行済み明細へは訂正・再発行で反映します。
-        </p>
-        <p className="help-text">
-          2026年9月以前や旧方式で作成済みの明細には、報告書ポイントは自動反映されません。
-        </p>
-        <p>ポイントは本人とADMIN・OWNERが確認できます。入力できるのはADMINです。</p>
+        {management && (
+          <>
+            <p>
+              TEAMの報告書ポイントは週の開始日（火曜）の月に計上します。月をまたぐ週も同じ月にまとめます。LEADERは定額です。発行済み明細へは訂正・再発行で反映します。
+            </p>
+            <p className="help-text">
+              2026年9月以前や旧方式で作成済みの明細には、報告書ポイントは自動反映されません。
+            </p>
+          </>
+        )}
+        {management && <p>ポイントはADMIN・OWNERが確認できます。入力できるのはADMINです。</p>}
         {user.role === 'ADMIN' && (
           <p>
             過去に同じ作業を別のポイントとして計上している場合は、重複しないよう確認してから採点してください。
@@ -343,8 +351,14 @@ export function SubmissionsPage() {
                           aria-label={`${week} ${a.name} ${count}件`}
                           onClick={() => setSelected({ week, author: a.number })}
                         >
-                          {count}件 · {scores.length ? `${points} pt` : count ? '未採点' : '—'}
-                          {scores.length < count && scores.length > 0 ? '（一部未採点）' : ''}
+                          {count}件
+                          {management && (
+                            <>
+                              {' '}
+                              · {scores.length ? `${points} pt` : count ? '未採点' : '—'}
+                              {scores.length < count && scores.length > 0 ? '（一部未採点）' : ''}
+                            </>
+                          )}
                         </button>
                       </td>
                     );
